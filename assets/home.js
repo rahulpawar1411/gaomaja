@@ -45,7 +45,7 @@
       const mine = Number(t.assignee_id) === Number(window.GM_HOME.meId);
       const tag = mine
         ? 'तुम्हाला दिले · देणारे: ' + (t.assignor_name || '')
-        : ('दिले → ' + (t.assignee_name || '') + (t.assignee_mobile ? ' · ' + t.assignee_mobile : ''));
+        : ('दिले → ' + (t.assignee_name || '') + (t.assignee_mobile ? ' · +91 ' + String(t.assignee_mobile).replace(/\D+/g, '').slice(-10) : ''));
       return (
         '<a class="task-card" href="task.php?id=' + t.id + '">' +
           '<div class="task-top">' +

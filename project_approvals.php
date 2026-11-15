@@ -54,7 +54,7 @@ if ($doExport) {
         $out[] = [
             $p['id'],
             $p['name'],
-            $p['mobile'] ?? '',
+            format_mobile($p['mobile'] ?? null, ''),
             $p['role_code'] ?? '',
             $p['village_name'] ?? '',
             $labels[$ap] ?? $ap,
@@ -174,7 +174,7 @@ $apprQuery = ['filter' => $filter, 'per_page' => $perPage];
                 <td>
                   <div class="cell-stack">
                     <strong><?= e($p['name']) ?></strong>
-                    <?php if (!empty($p['mobile'])): ?><span class="sub"><?= e($p['mobile']) ?></span><?php endif; ?>
+                    <?php if (!empty($p['mobile'])): ?><span class="sub mobile-display"><?= e(format_mobile($p['mobile'])) ?></span><?php endif; ?>
                   </div>
                 </td>
                 <td class="code"><?= e($p['role_code']) ?></td>

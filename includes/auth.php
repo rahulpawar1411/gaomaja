@@ -119,16 +119,16 @@ function auth_require_api(): array
     return $u;
 }
 
-/** सिर्फ 10 अंक मोबाईल — PIN नहीं */
+/** सिर्फ 10 अंक मोबाईल — PIN नहीं (+91 strip) */
 function auth_login_by_mobile(string $mobile): array
 {
     $pdo = db();
     ensure_people_schema($pdo);
     ensure_admin_user($pdo);
 
-    $mobile = preg_replace('/\D+/', '', $mobile);
+    $mobile = normalize_mobile($mobile);
     if (strlen($mobile) !== 10) {
-        return ['ok' => false, 'error' => 'मोबाईल ठीक 10 अंकी असावा'];
+        return ['ok' => false, 'error' => 'मोबाईल ठीक 10 अंकी असावा (+91 वेगळे)'];
     }
 
     $st = $pdo->prepare(

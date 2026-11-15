@@ -44,7 +44,7 @@ if ($export !== '') {
         $out = [];
         foreach ($rows as $r) {
             $out[] = [
-                $r['id'], $r['name'], $r['mobile'], $r['role_full'], $r['biz_code'],
+                $r['id'], $r['name'], format_mobile($r['mobile'] ?? null, ''), $r['role_full'], $r['biz_code'],
                 $r['village_name'], $r['status'],
                 $r['total_tasks'], $r['done_tasks'], $r['pending_tasks'], $r['notes_cnt'],
             ];
@@ -315,7 +315,7 @@ function reports_qs(array $filters, array $extra = []): string
                 <tr>
                   <td>
                     <strong><?= e($r['name']) ?></strong>
-                    <div class="muted" style="font-size:0.85rem"><code><?= e($r['mobile'] ?? '') ?></code></div>
+                    <div class="muted mobile-display" style="font-size:0.85rem"><code><?= e(format_mobile($r['mobile'] ?? null)) ?></code></div>
                   </td>
                   <td><?= e($r['role_full']) ?></td>
                   <td><?= e(!empty($r['biz_code']) ? ($bizMap[$r['biz_code']] ?? $r['biz_code']) : '—') ?></td>

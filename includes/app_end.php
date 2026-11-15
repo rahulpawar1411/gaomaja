@@ -11,3 +11,4 @@
         crossorigin="anonymous"></script>
 <script src="<?= e($base ?? '') ?>assets/app-shell.js?v=1"></script>
 <script src="<?= e($base ?? '') ?>assets/filter-drawer.js?v=1"></script>
+<script src="<?= e($base ?? '') ?>assets/google-translate.js?v=2"></script>

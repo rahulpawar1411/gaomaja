@@ -48,7 +48,7 @@ if ($doExport) {
         $out[] = [
             $r['id'],
             $r['name'],
-            $r['mobile'] ?? '',
+            format_mobile($r['mobile'] ?? null, ''),
             $r['role_full'] ?? $r['role_code'],
             $r['village_name'] ?? $r['village_lgd'] ?? '',
             $r['biz_code'] ?? '',
@@ -180,7 +180,7 @@ $bankQuery = ['stage' => $stage, 'q' => $q, 'per_page' => $perPage];
                   <td>
                     <div class="cell-stack">
                       <strong><?= e($p['name']) ?></strong>
-                      <?php if (!empty($p['mobile'])): ?><span class="sub"><?= e($p['mobile']) ?></span><?php endif; ?>
+                      <?php if (!empty($p['mobile'])): ?><span class="sub mobile-display"><?= e(format_mobile($p['mobile'])) ?></span><?php endif; ?>
                     </div>
                   </td>
                   <td class="code"><?= e($p['role_code']) ?></td>

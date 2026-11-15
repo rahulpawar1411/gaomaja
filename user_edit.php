@@ -79,7 +79,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     } else {
         $name = trim((string) ($_POST['name'] ?? ''));
-        $mobile = preg_replace('/\D+/', '', (string) ($_POST['mobile'] ?? ''));
+        $mobile = normalize_mobile((string) ($_POST['mobile'] ?? ''));
         $gender = trim((string) ($_POST['gender'] ?? ''));
         $biz = trim((string) ($_POST['biz_code'] ?? ''));
         $address = trim((string) ($_POST['address'] ?? ''));
@@ -210,9 +210,8 @@ foreach ($geoDisplay as $g) {
                  value="<?= e($person['name'] ?? '') ?>">
         </div>
         <div class="field">
-          <label for="mobile">मोबाईल (10 अंक) *</label>
-          <input type="tel" id="mobile" name="mobile" required maxlength="10" pattern="[0-9]{10}"
-                 value="<?= e($person['mobile'] ?? '') ?>">
+          <label for="mobile">मोबाईल (+91) *</label>
+          <?= mobile_input('mobile', 'mobile', $person['mobile'] ?? '', ['required' => true]) ?>
         </div>
         <div class="field">
           <label for="role_code">पद</label>

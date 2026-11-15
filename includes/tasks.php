@@ -359,10 +359,38 @@ function user_can_view_task(array $user, array $task): bool
 }
 
 /**
- * Chronological thread: oldest first (compose box stays below in UI).
+ * Message side for thread UI.
+ * @return array{side:string,label:string,label_mr:string}
+ *   side: assignee|admin|assignor|leader
  */
-function task_updates(PDO $pdo, int $taskId): array
+function task_update_side(array $update, array $task): array
 {
+    $uid = (int) ($update['user_id'] ?? 0);
+    $role = strtoupper((string) ($update['role_code'] ?? ''));
+    $assigneeId = (int) ($task['assignee_id'] ?? 0);
+    $assignorId = (int) ($task['assignor_id'] ?? 0);
+
+    if ($uid > 0 && $uid === $assigneeId) {
+        return ['side' => 'assignee', 'label' => 'User', 'label_mr' => 'User / कार्यकर्ता'];
+    }
+    if ($role === 'ADMIN') {
+        return ['side' => 'admin', 'label' => 'Admin', 'label_mr' => 'Admin'];
+    }
+    if ($uid > 0 && $uid === $assignorId) {
+        return ['side' => 'assignor', 'label' => 'Leader', 'label_mr' => 'Leader / देणारे'];
+    }
+    return ['side' => 'leader', 'label' => 'Leader', 'label_mr' => 'Leader / वरिष्ठ'];
+}
+
+/**
+ * Chronological thread: oldest first (compose box stays below in UI).
+ * Each row includes side / side_label from task_update_side().
+ */
+function task_updates(PDO $pdo, int $taskId, ?array $task = null): array
+{
+    if ($task === null) {
+        $task = task_by_id($pdo, $taskId) ?: [];
+    }
     $st = $pdo->prepare(
         "SELECT u.*, p.name AS user_name, p.role_code
          FROM task_updates u
@@ -371,7 +399,15 @@ function task_updates(PDO $pdo, int $taskId): array
          ORDER BY u.work_date ASC, u.id ASC"
     );
     $st->execute([$taskId]);
-    return $st->fetchAll();
+    $rows = $st->fetchAll() ?: [];
+    foreach ($rows as &$u) {
+        $meta = task_update_side($u, $task);
+        $u['side'] = $meta['side'];
+        $u['side_label'] = $meta['label'];
+        $u['side_label_mr'] = $meta['label_mr'];
+    }
+    unset($u);
+    return $rows;
 }
 
 /**

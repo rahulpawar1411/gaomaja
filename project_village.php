@@ -146,8 +146,8 @@ foreach ($people as $p) {
             <input id="name" name="name" required maxlength="191">
           </div>
           <div class="field">
-            <label for="mobile">मोबाइल</label>
-            <input id="mobile" name="mobile" inputmode="numeric" maxlength="12" placeholder="10 अंक">
+            <label for="mobile">मोबाइल (+91)</label>
+            <?= mobile_input('mobile', 'mobile', '', ['placeholder' => '10 अंक']) ?>
           </div>
           <div class="field">
             <label for="role_code">पद</label>
@@ -244,7 +244,7 @@ foreach ($people as $p) {
                 <td>
                   <div class="cell-stack">
                     <strong><?= e($p['name']) ?></strong>
-                    <?php if (!empty($p['mobile'])): ?><span class="sub"><?= e($p['mobile']) ?></span><?php endif; ?>
+                    <?php if (!empty($p['mobile'])): ?><span class="sub mobile-display"><?= e(format_mobile($p['mobile'])) ?></span><?php endif; ?>
                   </div>
                 </td>
                 <td class="code"><?= e($p['role_code']) ?></td>

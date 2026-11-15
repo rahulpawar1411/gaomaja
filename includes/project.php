@@ -461,7 +461,7 @@ function project_add_beneficiary(PDO $pdo, array $user, array $data): array
     }
 
     $name = trim((string) ($data['name'] ?? ''));
-    $mobile = preg_replace('/\D+/', '', (string) ($data['mobile'] ?? ''));
+    $mobile = normalize_mobile((string) ($data['mobile'] ?? ''));
     $role = strtoupper(trim((string) ($data['role_code'] ?? 'US')));
     $lgd = trim((string) ($data['village_lgd'] ?? ''));
     $vname = trim((string) ($data['village_name'] ?? ''));

@@ -45,7 +45,7 @@ if ($doExport) {
             $statuses[$t['status']] ?? $t['status'],
             !empty($t['assignee_biz']) ? ($bizMap[$t['assignee_biz']] ?? $t['assignee_biz']) : '',
             $t['assignee_name'] ?? '',
-            $t['assignee_mobile'] ?? '',
+            format_mobile($t['assignee_mobile'] ?? null, ''),
             $t['assignee_role_full'] ?? $t['assignee_role'] ?? '',
             $t['assignor_name'] ?? '',
             $t['assignee_village'] ?? '',
@@ -335,7 +335,7 @@ $canAssign = $isAdmin || (role_children_map()[$user['role_code']] ?? []) !== [];
                 <td>
                   <a href="profile.php?id=<?= (int) $t['assignee_id'] ?>"><?= e($t['assignee_name']) ?></a>
                   <?php if (!empty($t['assignee_mobile'])): ?>
-                    <div class="muted" style="font-size:0.85rem"><?= e($t['assignee_mobile']) ?></div>
+                    <div class="muted mobile-display" style="font-size:0.85rem"><?= e(format_mobile($t['assignee_mobile'])) ?></div>
                   <?php endif; ?>
                 </td>
                 <td><?= e($t['assignee_role_full'] ?? $t['assignee_role']) ?></td>

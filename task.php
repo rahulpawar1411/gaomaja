@@ -12,7 +12,7 @@ if (!$task || !user_can_view_task($user, $task)) {
     echo 'Task सापडले नाही';
     exit;
 }
-$updates = task_updates(db(), $id);
+$updates = task_updates(db(), $id, $task);
 $statuses = task_statuses();
 $priorities = task_priorities();
 $isMine = (int) $task['assignee_id'] === (int) $user['id'];
@@ -78,7 +78,15 @@ $priority = (string) ($task['priority'] ?? 'normal');
     </form>
 
     <h2 style="font-size:1.1rem;margin:28px 0 10px">दैनिक नोंद / अपडेट (थ्रेड)</h2>
-    <p class="muted" style="margin:0 0 10px">जुने वर · नवीन खाली · संदेश खाली टाइप करा</p>
+    <p class="muted" style="margin:0 0 10px">
+      डावीकडे <strong>User</strong> · उजवीकडे <strong>Admin / Leader</strong>
+      · जुने वर · नवीन खाली
+    </p>
+    <div class="thread-legend" aria-hidden="true">
+      <span class="thread-leg side-assignee">User / कार्यकर्ता</span>
+      <span class="thread-leg side-leader">Leader / वरिष्ठ</span>
+      <span class="thread-leg side-admin">Admin</span>
+    </div>
 
     <div id="updates_list" class="msg-thread">
       <?php if (!$updates): ?>
@@ -86,16 +94,22 @@ $priority = (string) ($task['priority'] ?? 'normal');
       <?php else: ?>
         <?php foreach ($updates as $u): ?>
           <?php
-            $mineMsg = (int) $u['user_id'] === (int) $user['id'];
+            $side = (string) ($u['side'] ?? 'leader');
+            $sideLabel = (string) ($u['side_label_mr'] ?? $u['side_label'] ?? 'Leader');
             $kind = (string) ($u['update_kind'] ?? 'note');
+            $mineMsg = (int) $u['user_id'] === (int) $user['id'];
           ?>
-          <article class="msg-bubble<?= $mineMsg ? ' is-mine' : ' is-theirs' ?><?= $kind === 'reply' ? ' is-reply' : '' ?>">
+          <article class="msg-bubble is-side-<?= e($side) ?><?= $mineMsg ? ' is-mine' : '' ?><?= $kind === 'reply' ? ' is-reply' : '' ?>">
+            <div class="msg-side-row">
+              <span class="msg-side-pill side-<?= e($side) ?>"><?= e($sideLabel) ?></span>
+              <?php if ($kind === 'reply'): ?>
+                <span class="pill">Reply</span>
+              <?php endif; ?>
+            </div>
             <div class="task-meta">
               <strong><?= e($u['work_date']) ?></strong>
-              · <?= e($u['user_name']) ?> (<?= e($u['role_code']) ?>)
-              <?php if ($kind === 'reply'): ?>
-                <span class="pill" style="margin-left:6px">Reply</span>
-              <?php endif; ?>
+              · <?= e($u['user_name']) ?>
+              <span class="muted">(<?= e($u['role_code']) ?>)</span>
             </div>
             <p style="margin:8px 0 0;white-space:pre-wrap"><?= e($u['note']) ?></p>
             <?php if (!empty($u['remarks'])): ?>
@@ -154,10 +168,15 @@ $priority = (string) ($task['priority'] ?? 'normal');
     </form>
   </main>
   <script>
-    window.GM_TASK = { id: <?= (int) $id ?>, meId: <?= (int) $user['id'] ?> };
+    window.GM_TASK = {
+      id: <?= (int) $id ?>,
+      meId: <?= (int) $user['id'] ?>,
+      assigneeId: <?= (int) $task['assignee_id'] ?>,
+      assignorId: <?= (int) $task['assignor_id'] ?>
+    };
   </script>
   <script src="assets/csrf.js?v=1"></script>
-  <script src="assets/task.js?v=4"></script>
+  <script src="assets/task.js?v=5"></script>
   <?php require __DIR__ . '/includes/app_end.php'; ?>
 </body>
 </html>

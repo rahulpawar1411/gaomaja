@@ -108,10 +108,14 @@ try {
             <label class="loc-label" for="p_name"><span class="loc-label-name">नाव *</span></label>
             <input type="text" id="p_name" disabled required autocomplete="name" placeholder="पूर्ण नाव">
           </div>
-          <div class="field">
-            <label class="loc-label" for="p_mobile"><span class="loc-label-name">मोबाईल * (login)</span></label>
-            <input type="tel" id="p_mobile" maxlength="10" disabled required inputmode="numeric" autocomplete="tel" placeholder="10 अंक">
-          </div>
+            <div class="field">
+              <label class="loc-label" for="p_mobile"><span class="loc-label-name">मोबाईल * (login)</span></label>
+              <?= mobile_input('p_mobile', 'p_mobile', '', [
+                  'required' => true,
+                  'disabled' => true,
+                  'placeholder' => '10 अंक',
+              ]) ?>
+            </div>
           <div class="field">
             <label class="loc-label" for="p_gender"><span class="loc-label-name">लिंग</span></label>
             <select id="p_gender" disabled>
@@ -130,7 +134,7 @@ try {
   </main>
   <?php if ($dbOk): ?>
     <script src="assets/csrf.js?v=1"></script>
-    <script src="assets/people.js?v=11"></script>
+    <script src="assets/people.js?v=12"></script>
     <script src="assets/cascade.js?v=8"></script>
   <?php endif; ?>
   <?php require __DIR__ . '/includes/app_end.php'; ?>

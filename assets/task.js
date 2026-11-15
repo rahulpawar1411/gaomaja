@@ -1,7 +1,10 @@
 (function () {
   const api = 'api/tasks.php';
-  const id = window.GM_TASK && window.GM_TASK.id;
-  const meId = window.GM_TASK && window.GM_TASK.meId;
+  const cfg = window.GM_TASK || {};
+  const id = cfg.id;
+  const meId = cfg.meId;
+  const assigneeId = Number(cfg.assigneeId || 0);
+  const assignorId = Number(cfg.assignorId || 0);
 
   function el(x) {
     return document.getElementById(x);
@@ -13,6 +16,24 @@
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
+  }
+
+  function sideMeta(u) {
+    if (u.side && u.side_label_mr) {
+      return { side: u.side, label: u.side_label_mr };
+    }
+    const uid = Number(u.user_id || 0);
+    const role = String(u.role_code || '').toUpperCase();
+    if (uid && uid === assigneeId) {
+      return { side: 'assignee', label: 'User / कार्यकर्ता' };
+    }
+    if (role === 'ADMIN') {
+      return { side: 'admin', label: 'Admin' };
+    }
+    if (uid && uid === assignorId) {
+      return { side: 'assignor', label: 'Leader / देणारे' };
+    }
+    return { side: 'leader', label: 'Leader / वरिष्ठ' };
   }
 
   function photoHtml(path) {
@@ -38,11 +59,13 @@
     }
     box.innerHTML = list
       .map(function (u) {
+        const meta = sideMeta(u);
         const mine = Number(u.user_id) === Number(meId);
         const kind = u.update_kind || 'note';
         const cls =
-          'msg-bubble' +
-          (mine ? ' is-mine' : ' is-theirs') +
+          'msg-bubble is-side-' +
+          meta.side +
+          (mine ? ' is-mine' : '') +
           (kind === 'reply' ? ' is-reply' : '');
         const remarks = u.remarks
           ? '<p class="muted" style="margin:6px 0 0;white-space:pre-wrap">' + esc(u.remarks) + '</p>'
@@ -51,15 +74,21 @@
           '<article class="' +
           cls +
           '">' +
+          '<div class="msg-side-row">' +
+          '<span class="msg-side-pill side-' +
+          esc(meta.side) +
+          '">' +
+          esc(meta.label) +
+          '</span>' +
+          (kind === 'reply' ? ' <span class="pill">Reply</span>' : '') +
+          '</div>' +
           '<div class="task-meta"><strong>' +
           esc(u.work_date) +
           '</strong> · ' +
           esc(u.user_name) +
-          ' (' +
+          ' <span class="muted">(' +
           esc(u.role_code) +
-          ')' +
-          (kind === 'reply' ? ' <span class="pill">Reply</span>' : '') +
-          '</div>' +
+          ')</span></div>' +
           '<p style="margin:8px 0 0;white-space:pre-wrap">' +
           esc(u.note) +
           '</p>' +

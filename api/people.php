@@ -121,7 +121,7 @@ try {
             exit;
         }
         $name = trim((string) ($data['name'] ?? ''));
-        $mobile = preg_replace('/\D+/', '', (string) ($data['mobile'] ?? ''));
+        $mobile = normalize_mobile((string) ($data['mobile'] ?? ''));
         $gender = trim((string) ($data['gender'] ?? ''));
         $biz = trim((string) ($data['biz_code'] ?? ''));
         $village = trim((string) ($data['village_lgd'] ?? ''));

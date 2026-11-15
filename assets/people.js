@@ -90,10 +90,23 @@
     }
   }
 
+  function normalizeMobile(v) {
+    let d = String(v == null ? '' : v).replace(/\D+/g, '');
+    if (d.length >= 12 && d.indexOf('91') === 0) d = d.slice(2);
+    if (d.length === 11 && d.charAt(0) === '0') d = d.slice(1);
+    return d;
+  }
+
+  function formatMobile(v) {
+    const d = normalizeMobile(v);
+    if (!d) return '';
+    return '+91 ' + d;
+  }
+
   function personLabel(p) {
     const role = p.role_full || p.role_name || p.role_code || '';
     const biz = p.biz_code ? ' · ' + bizLabel(p.biz_code) : '';
-    const mob = p.mobile ? ' · ' + p.mobile : '';
+    const mob = p.mobile ? ' · ' + formatMobile(p.mobile) : '';
     return (p.name || '—') + (role ? ' (' + role + ')' : '') + mob + biz;
   }
 
@@ -112,7 +125,7 @@
       list.map(function (p) {
         return '<li><b>' + escapeHtml(p.name || '—') + '</b>' +
           (p.role_full || p.role_code ? ' · ' + escapeHtml(p.role_full || p.role_code) : '') +
-          (p.mobile ? ' · ' + escapeHtml(p.mobile) : '') +
+          (p.mobile ? ' · ' + escapeHtml(formatMobile(p.mobile)) : '') +
           (p.biz_code ? ' · ' + escapeHtml(bizLabel(p.biz_code)) : '') +
           '</li>';
       }).join('') +
@@ -216,7 +229,7 @@
     }
     const role = el('sel_role').value;
     const name = el('p_name').value.trim();
-    const mobile = String(el('p_mobile').value || '').replace(/\D+/g, '');
+    const mobile = normalizeMobile(el('p_mobile').value || '');
     const gender = el('p_gender').value;
     const biz = el('p_biz') ? el('p_biz').value : '';
     if (!role) {
@@ -228,7 +241,7 @@
       return;
     }
     if (mobile.length !== 10) {
-      alert('मोबाईल ठीक 10 अंक लिहा (आता: ' + mobile.length + ')');
+      alert('मोबाईल ठीक 10 अंक लिहा (+91 वेगळे) · आता: ' + mobile.length);
       return;
     }
     el('p_mobile').value = mobile;

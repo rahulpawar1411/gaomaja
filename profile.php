@@ -218,7 +218,7 @@ $genderLabel = ($profile['gender'] ?? '') === 'F' ? 'स्त्री'
         <div class="grid-2">
           <div class="field">
             <label>मोबाईल</label>
-            <div><code><?= e($profile['mobile'] ?? '—') ?></code></div>
+            <div><span class="mobile-display"><code><?= e(format_mobile($profile['mobile'] ?? null)) ?></code></span></div>
           </div>
           <div class="field">
             <label>लिंग</label>

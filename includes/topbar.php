@@ -186,15 +186,14 @@ if (!empty($me)) {
           <h1>GaoMaja</h1>
         <?php endif; ?>
       </div>
-      <?php if (!empty($me)): ?>
-        <div class="app-topbar-right">
+      <div class="app-topbar-right">
+        <?php require __DIR__ . '/google_translate.php'; ?>
+        <?php if (!empty($me)): ?>
           <span class="app-topbar-who d-none d-sm-inline"><?= e($me['name'] ?? '') ?> · <?= e($me['role_code'] ?? '') ?></span>
           <a class="app-topbar-avatar" href="<?= e($profileSelfHref) ?>" title="Profile"><?= e($initial) ?></a>
-        </div>
-      <?php else: ?>
-        <div class="app-topbar-right">
+        <?php else: ?>
           <a class="btn btn-sm" href="<?= e($loginHref) ?>" style="padding:6px 12px">Login</a>
-        </div>
-      <?php endif; ?>
+        <?php endif; ?>
+      </div>
     </header>
     <div class="app-content">

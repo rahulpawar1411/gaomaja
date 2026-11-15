@@ -47,6 +47,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
   <?php $assetBase = ''; require __DIR__ . '/includes/assets.php'; ?>
 </head>
 <body class="login-body">
+  <div class="login-translate-wrap">
+    <?php require __DIR__ . '/includes/google_translate.php'; ?>
+  </div>
   <main class="login-page">
     <div class="login-card">
       <div class="login-brand">
@@ -60,10 +63,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <form method="post" class="cascade" style="box-shadow:none;border:0;padding:0">
         <div class="field">
           <label for="mobile">मोबाईल नंबर *</label>
-          <input type="tel" id="mobile" name="mobile" maxlength="10" minlength="10" required
-                 pattern="[0-9]{10}" inputmode="numeric" autocomplete="username"
-                 placeholder="10 अंकी मोबाईल"
-                 value="<?= e($_POST['mobile'] ?? '') ?>">
+          <?= mobile_input('mobile', 'mobile', $_POST['mobile'] ?? '', [
+              'required' => true,
+              'placeholder' => '10 अंकी नंबर',
+              'extra' => 'autocomplete="username"',
+          ]) ?>
         </div>
         <button class="btn" type="submit" style="width:100%;margin-top:4px">आत जा</button>
       </form>
@@ -71,9 +75,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <a class="btn secondary" href="location.php" style="width:100%;text-align:center;box-sizing:border-box">Location / User जोडा</a>
       </p>
       <p class="muted" style="margin-top:14px;font-size:0.85rem;text-align:center">
-        Super Admin: <code>1234567890</code>
+        Super Admin: <code>+91 1234567890</code>
       </p>
     </div>
   </main>
+  <script src="assets/google-translate.js?v=2"></script>
 </body>
 </html>

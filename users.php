@@ -187,7 +187,7 @@ if ($doExport) {
         $out[] = [
             $r['id'],
             $r['name'],
-            $r['mobile'] ?? '',
+            format_mobile($r['mobile'] ?? null, ''),
             $r['role_full'] ?? $r['role_code'],
             $r['biz_code'] ?? '',
             $r['village_name'] ?? $r['village_lgd'] ?? '',
@@ -378,7 +378,7 @@ if ($doExport) {
                   <strong><?= e($r['name']) ?></strong>
                   <?php if ($isSuper): ?><span class="pill">Super Admin</span><?php endif; ?>
                 </td>
-                <td><code><?= e($r['mobile'] ?? '') ?></code></td>
+                <td><span class="mobile-display"><code><?= e(format_mobile($r['mobile'] ?? '')) ?></code></span></td>
                 <td><?= e($r['role_full'] ?? $r['role_code']) ?></td>
                 <td><?= e(!empty($r['biz_code']) ? ($bizMap[$r['biz_code']] ?? $r['biz_code']) : '—') ?></td>
                 <td><?= e($loc !== '' ? $loc : '—') ?></td>
