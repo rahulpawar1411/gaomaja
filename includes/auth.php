@@ -1,219 +1,339 @@
 <?php
 
+require_once __DIR__ . '/boot.php';
 require_once __DIR__ . '/db.php';
-require_once __DIR__ . '/roles.php';
-require_once __DIR__ . '/csrf.php';
 
-/** Fixed admin mobile — PIN नहीं, सिर्फ यह नंबर */
 function auth_admin_mobile(): string
 {
-    return '1234567890';
+    $cfg = app_config();
+    return normalize_mobile((string) ($cfg['admin_mobile'] ?? '9999999999'));
 }
 
-function auth_start(): void
+function auth_admin_password(): string
 {
-    require_once __DIR__ . '/boot.php';
-    app_session_start();
-    // Ensure CSRF token exists for forms / AJAX
-    csrf_token();
+    $cfg = app_config();
+    return (string) ($cfg['admin_pass'] ?? 'admin123');
 }
 
-/** Relative path to login.php from current script. */
-function auth_login_url(): string
+function auth_admin_name(): string
 {
-    $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
-    if (str_contains($script, '/admin/')) {
-        return '../login.php';
-    }
-    return 'login.php';
-}
-
-function ensure_admin_user(PDO $pdo): void
-{
-    static $done = false;
-    if ($done) {
-        return;
-    }
-    ensure_people_schema($pdo);
-
-    // ADMIN पद (जरूरी हो तो)
-    try {
-        $pdo->prepare(
-            "INSERT INTO roles (code, name_mr, name_en, name_full, level_no, unit_type, parent_code, gender_rule, sort_order)
-             VALUES ('ADMIN', 'ॲडमिन', 'Admin', 'ॲडमिन (ADMIN)', 99, 'office', NULL, NULL, 0)
-             ON DUPLICATE KEY UPDATE name_mr = VALUES(name_mr), name_full = VALUES(name_full)"
-        )->execute();
-    } catch (Throwable $e) {
-        // ignore
-    }
-
-    $mobile = auth_admin_mobile();
-    $st = $pdo->prepare("SELECT id FROM people WHERE mobile = ? LIMIT 1");
-    $st->execute([$mobile]);
-    if (!$st->fetch()) {
-        $pdo->prepare(
-            "INSERT INTO people (role_code, name, mobile, village_lgd, village_name, status)
-             VALUES ('ADMIN', 'Admin', ?, '0', 'मुख्य कार्यालय', 'active')"
-        )->execute([$mobile]);
-    } else {
-        $pdo->prepare("UPDATE people SET role_code = 'ADMIN', status = 'active', name = COALESCE(NULLIF(name,''), 'Admin') WHERE mobile = ?")
-            ->execute([$mobile]);
-    }
-    $done = true;
+    $cfg = app_config();
+    $name = trim((string) ($cfg['admin_name'] ?? 'Admin'));
+    return $name !== '' ? $name : 'Admin';
 }
 
 function auth_user(): ?array
 {
-    auth_start();
-    if (empty($_SESSION['user_id'])) {
+    app_session_start();
+    $u = $_SESSION['auth'] ?? null;
+    if (!is_array($u)) {
         return null;
     }
-    static $cached = null;
-    if ($cached !== null && (int) $cached['id'] === (int) $_SESSION['user_id']) {
-        return $cached;
+
+    // Stale session (before Role Master) — refresh once from DB
+    if (!isset($u['permissions']) || !is_array($u['permissions']) || !isset($u['role_slug'])) {
+        $uid = (int) ($u['user_id'] ?? 0);
+        if ($uid > 0) {
+            auth_refresh_session_user($uid);
+            $u = $_SESSION['auth'] ?? null;
+            return is_array($u) ? $u : null;
+        }
+        // Old admin session without user_id — force re-login
+        unset($_SESSION['auth']);
+        return null;
     }
-    $st = db()->prepare(
-        "SELECT p.*, r.name_mr AS role_name, r.name_full AS role_full, r.parent_code
-         FROM people p
-         LEFT JOIN roles r ON r.code = p.role_code
-         WHERE p.id = ? AND p.status = 'active' LIMIT 1"
-    );
-    $st->execute([(int) $_SESSION['user_id']]);
-    $cached = $st->fetch() ?: null;
-    if (!$cached) {
-        unset($_SESSION['user_id']);
-    }
-    return $cached ?: null;
+
+    return $u;
 }
 
-function auth_is_admin(?array $user = null): bool
+/** Reload permissions/role into session from DB. */
+function auth_refresh_session_user(int $userId): bool
 {
-    $u = $user ?? auth_user();
-    if (!$u) {
+    try {
+        require_once __DIR__ . '/todos.php';
+        require_once __DIR__ . '/roles.php';
+        $pdo = db();
+        ensure_todo_schema($pdo);
+        ensure_role_schema($pdo);
+
+        $st = $pdo->prepare(
+            "SELECT u.*, r.name AS role_name, r.slug AS role_slug, r.permissions AS role_permissions
+             FROM task_users u
+             LEFT JOIN app_roles r ON r.id = u.role_id AND r.status = 'active'
+             WHERE u.id = ? AND u.status = 'active'
+             LIMIT 1"
+        );
+        $st->execute([$userId]);
+        $row = $st->fetch();
+        if (!$row) {
+            unset($_SESSION['auth']);
+            return false;
+        }
+
+        $roleSlug = (string) ($row['role_slug'] ?? '');
+        $roleName = (string) ($row['role_name'] ?? '');
+        $permsRaw = $row['role_permissions'] ?? null;
+
+        if ($roleSlug === '' && (string) ($row['role'] ?? '') === 'admin') {
+            $adminRole = role_get_by_slug($pdo, 'admin');
+            if ($adminRole) {
+                $roleSlug = 'admin';
+                $roleName = (string) $adminRole['name'];
+                $permsRaw = $adminRole['permissions'];
+            }
+        }
+        if ($roleSlug === '') {
+            $userRole = role_get_by_slug($pdo, 'user');
+            if ($userRole) {
+                $roleSlug = 'user';
+                $roleName = (string) $userRole['name'];
+                $permsRaw = $userRole['permissions'];
+            }
+        }
+
+        $permissions = role_merge_permissions(
+            role_normalize_permissions($permsRaw ?? []),
+            role_normalize_permissions($row['extra_permissions'] ?? [])
+        );
+        if ($roleSlug === 'admin' || (string) ($row['role'] ?? '') === 'admin') {
+            $roleSlug = 'admin';
+            $permissions = role_all_permissions_on();
+        }
+
+        app_session_start();
+        $_SESSION['auth'] = [
+            'role' => $roleSlug === 'admin' ? 'admin' : 'user',
+            'role_slug' => $roleSlug,
+            'role_name' => $roleName !== '' ? $roleName : $roleSlug,
+            'role_id' => (int) ($row['role_id'] ?? 0),
+            'permissions' => $permissions,
+            'name' => (string) $row['name'],
+            'user_id' => (int) $row['id'],
+            'mobile' => (string) ($row['mobile'] ?? ''),
+        ];
+        return true;
+    } catch (Throwable $e) {
         return false;
     }
-    return ($u['role_code'] ?? '') === 'ADMIN'
-        || (string) ($u['mobile'] ?? '') === auth_admin_mobile();
 }
 
-function auth_require(): array
+function auth_is_logged_in(): bool
+{
+    return auth_user() !== null;
+}
+
+function auth_permissions(): array
 {
     $u = auth_user();
-    if (!$u) {
-        header('Location: ' . auth_login_url());
-        exit;
+    if ($u === null) {
+        return [];
     }
-    return $u;
+    $perms = $u['permissions'] ?? [];
+    return is_array($perms) ? $perms : [];
 }
 
-/** For JSON APIs — 401 instead of redirect. */
-function auth_require_api(): array
+function auth_can(string $permission): bool
+{
+    if (auth_is_admin()) {
+        return true;
+    }
+    $perms = auth_permissions();
+    return !empty($perms[$permission]);
+}
+
+function auth_is_admin(): bool
 {
     $u = auth_user();
-    if (!$u) {
-        http_response_code(401);
-        header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['ok' => false, 'error' => 'Login आवश्यक'], JSON_UNESCAPED_UNICODE);
-        exit;
+    if ($u === null) {
+        return false;
     }
-    return $u;
+    if (($u['role_slug'] ?? '') === 'admin' || ($u['role'] ?? '') === 'admin') {
+        return true;
+    }
+    require_once __DIR__ . '/roles.php';
+    $perms = auth_permissions();
+    if ($perms === []) {
+        return false;
+    }
+    foreach (role_permission_keys() as $k) {
+        if (empty($perms[$k])) {
+            return false;
+        }
+    }
+    return true;
 }
 
-/** सिर्फ 10 अंक मोबाईल — PIN नहीं (+91 strip) */
-function auth_login_by_mobile(string $mobile): array
+function auth_is_task_user(): bool
 {
-    $pdo = db();
-    ensure_people_schema($pdo);
-    ensure_admin_user($pdo);
+    if (!auth_is_logged_in()) {
+        return false;
+    }
+    if (auth_is_admin() || auth_can('other_tasks_manage') || auth_can('my_tasks') || auth_can('location') || auth_can('users')) {
+        return false;
+    }
+    return !empty(auth_permissions()['other_tasks_assigned']);
+}
+
+function auth_user_id(): int
+{
+    $u = auth_user();
+    return $u ? (int) ($u['user_id'] ?? 0) : 0;
+}
+
+function auth_task_user_id(): int
+{
+    if (!auth_is_logged_in() || auth_is_admin()) {
+        return 0;
+    }
+    $perms = auth_permissions();
+    if (!empty($perms['other_tasks_manage'])) {
+        return 0;
+    }
+    return !empty($perms['other_tasks_assigned']) ? auth_user_id() : 0;
+}
+
+function auth_display_name(): string
+{
+    $u = auth_user();
+    if ($u === null) {
+        return '';
+    }
+    return (string) ($u['name'] ?? '');
+}
+
+function auth_role_name(): string
+{
+    $u = auth_user();
+    return $u ? (string) ($u['role_name'] ?? '') : '';
+}
+
+function auth_login(PDO $pdo, string $mobile, string $password): array
+{
+    require_once __DIR__ . '/todos.php';
+    require_once __DIR__ . '/roles.php';
+    ensure_todo_schema($pdo);
+    ensure_role_schema($pdo);
 
     $mobile = normalize_mobile($mobile);
-    if (strlen($mobile) !== 10) {
-        return ['ok' => false, 'error' => 'मोबाईल ठीक 10 अंकी असावा (+91 वेगळे)'];
+    if ($mobile === '' || strlen($mobile) !== 10) {
+        return ['ok' => false, 'error' => 'Enter 10-digit mobile'];
+    }
+    if ($password === '') {
+        return ['ok' => false, 'error' => 'Password required'];
     }
 
     $st = $pdo->prepare(
-        "SELECT * FROM people WHERE mobile = ? AND status = 'active' LIMIT 1"
+        "SELECT u.*, r.name AS role_name, r.slug AS role_slug, r.permissions AS role_permissions
+         FROM task_users u
+         LEFT JOIN app_roles r ON r.id = u.role_id AND r.status = 'active'
+         WHERE u.mobile = ? AND u.status = 'active'
+         LIMIT 1"
     );
     $st->execute([$mobile]);
     $row = $st->fetch();
     if (!$row) {
-        return ['ok' => false, 'error' => 'हा मोबाईल नोंदलेला नाही — आधी user जोडा'];
+        return ['ok' => false, 'error' => 'Invalid mobile or password'];
     }
 
-    auth_start();
+    $hash = (string) ($row['password_hash'] ?? '');
+    if ($hash === '' || !password_verify($password, $hash)) {
+        return ['ok' => false, 'error' => 'Invalid mobile or password'];
+    }
+
+    app_session_start();
     session_regenerate_id(true);
-    $_SESSION['user_id'] = (int) $row['id'];
-    return [
-        'ok' => true,
-        'id' => (int) $row['id'],
-        'is_admin' => ($row['role_code'] ?? '') === 'ADMIN' || $mobile === auth_admin_mobile(),
-    ];
+    if (!auth_refresh_session_user((int) $row['id'])) {
+        return ['ok' => false, 'error' => 'Could not start session'];
+    }
+
+    return ['ok' => true, 'role' => (string) (auth_user()['role_slug'] ?? '')];
 }
 
 function auth_logout(): void
 {
-    auth_start();
+    app_session_start();
     $_SESSION = [];
     if (ini_get('session.use_cookies')) {
         $p = session_get_cookie_params();
-        setcookie(session_name(), '', [
-            'expires' => time() - 42000,
-            'path' => $p['path'] ?? '/',
-            'domain' => $p['domain'] ?? '',
-            'secure' => !empty($p['secure']),
-            'httponly' => true,
-            'samesite' => $p['samesite'] ?? 'Lax',
-        ]);
+        setcookie(session_name(), '', time() - 42000, $p['path'], $p['domain'] ?? '', (bool) $p['secure'], (bool) $p['httponly']);
     }
     session_destroy();
 }
 
-/** Can $viewer see / assign work of $targetRole? */
-function can_see_role(string $viewerRole, string $targetRole): bool
+function auth_require_login(): void
 {
-    if ($viewerRole === 'ADMIN') {
-        return true;
+    if (auth_is_logged_in()) {
+        return;
     }
-    if ($viewerRole === $targetRole) {
-        return true;
-    }
-    $map = role_children_map();
-    $kids = $map[$viewerRole] ?? [];
-    return in_array($targetRole, $kids, true);
+    $next = $_SERVER['REQUEST_URI'] ?? 'login.php';
+    header('Location: login.php?next=' . urlencode($next));
+    exit;
 }
 
-function can_assign_to(string $viewerRole, string $targetRole): bool
+function auth_require_perm(string $permission): void
 {
-    if ($viewerRole === 'ADMIN') {
-        return $targetRole !== 'ADMIN';
+    auth_require_login();
+    if (auth_can($permission)) {
+        return;
     }
-    if ($viewerRole === $targetRole) {
-        return false;
+    $home = auth_home_url();
+    // Avoid redirect loops
+    $script = basename($_SERVER['SCRIPT_NAME'] ?? '');
+    if ($home === $script || $home === 'login.php' || $home === 'logout.php') {
+        header('Location: logout.php');
+        exit;
     }
-    return can_see_role($viewerRole, $targetRole);
+    header('Location: ' . $home);
+    exit;
 }
 
-/** Can viewer edit / activate this person row? */
-function can_manage_person(array $viewer, array $target): bool
+function auth_require_admin(): void
 {
-    if (auth_is_admin($viewer)) {
-        return ($target['role_code'] ?? '') !== 'ADMIN'
-            || (int) ($viewer['id'] ?? 0) === (int) ($target['id'] ?? 0);
+    auth_require_login();
+    if (auth_is_admin()) {
+        return;
     }
-    if ((int) ($viewer['id'] ?? 0) === (int) ($target['id'] ?? 0)) {
-        return true; // self basic edit (name etc.) — status change limited elsewhere
-    }
-    return can_see_role((string) ($viewer['role_code'] ?? ''), (string) ($target['role_code'] ?? ''))
-        && (string) ($viewer['role_code'] ?? '') !== (string) ($target['role_code'] ?? '');
+    header('Location: ' . auth_home_url());
+    exit;
 }
 
-/** Parent पद code for reporting senior dropdown. */
-function role_parent_code(string $roleCode): ?string
+function auth_require_task_user(): void
 {
-    $r = role_by_code($roleCode);
-    if (!$r) {
-        return null;
+    auth_require_login();
+    $perms = auth_permissions();
+    if (!empty($perms['other_tasks_assigned']) || auth_is_admin()) {
+        return;
     }
-    $p = $r['parent_code'] ?? null;
-    return $p !== null && $p !== '' ? (string) $p : null;
+    header('Location: ' . auth_home_url());
+    exit;
+}
+
+function auth_home_url(): string
+{
+    if (!auth_is_logged_in()) {
+        return 'login.php';
+    }
+    if (auth_is_admin() || auth_can('other_tasks_manage')) {
+        return 'other_todos.php';
+    }
+    if (auth_can('my_tasks')) {
+        return 'my_todos.php';
+    }
+    if (auth_can('location')) {
+        return 'location.php';
+    }
+    if (auth_can('users')) {
+        return 'users.php';
+    }
+    if (auth_can('roles')) {
+        return 'roles.php';
+    }
+    if (auth_can('import_export')) {
+        return 'templates.php';
+    }
+    if (!empty(auth_permissions()['other_tasks_assigned'])) {
+        return 'user_tasks.php';
+    }
+    // Logged in but no usable access — break loops via logout
+    return 'logout.php';
 }

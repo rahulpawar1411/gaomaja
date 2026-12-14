@@ -1,424 +1,346 @@
 <?php
+/**
+ * Users — role + special access by user name.
+ */
+require_once __DIR__ . '/includes/db.php';
+require_once __DIR__ . '/includes/csrf.php';
 require_once __DIR__ . '/includes/auth.php';
-require_once __DIR__ . '/includes/tasks.php';
-require_once __DIR__ . '/includes/biz.php';
-require_once __DIR__ . '/includes/filter_drawer.php';
-require_once __DIR__ . '/includes/paging.php';
-$user = auth_require();
-ensure_people_schema(db());
-ensure_tasks_schema(db());
-ensure_biz_schema(db());
+require_once __DIR__ . '/includes/roles.php';
+require_once __DIR__ . '/includes/todos.php';
+
+auth_require_perm('users');
+
 $pdo = db();
-$isAdmin = auth_is_admin($user);
+ensure_todo_schema($pdo);
+ensure_role_schema($pdo);
 
-$q = trim((string) ($_GET['q'] ?? ''));
-$roleFilter = trim((string) ($_GET['role'] ?? ''));
-$bizFilter = trim((string) ($_GET['biz'] ?? ''));
-$regionFilter = trim((string) ($_GET['region'] ?? ''));
-$districtFilter = trim((string) ($_GET['district'] ?? ''));
-$villageFilter = trim((string) ($_GET['village'] ?? ''));
-$statusFilter = trim((string) ($_GET['status'] ?? 'active'));
-if (!in_array($statusFilter, ['', 'active', 'inactive', 'all'], true)) {
-    $statusFilter = 'active';
+$flash = '';
+$flashErr = '';
+$roles = roles_list($pdo, true);
+$permDefs = role_permission_defs();
+
+// Special access: select by user id (from GET or POST)
+$specialUserId = (int) ($_GET['user'] ?? $_POST['special_user_id'] ?? 0);
+if (isset($_GET['access']) && (int) $_GET['access'] > 1) {
+    $specialUserId = (int) $_GET['access'];
 }
-if ($statusFilter === 'all') {
-    $statusFilter = '';
-}
-[$page, $perPage] = page_request(20);
-$doExport = trim((string) ($_GET['export'] ?? '')) === 'csv';
 
-$taskSelect = "
-                (SELECT COUNT(*) FROM tasks t WHERE t.assignee_id = p.id) AS total_tasks,
-                (SELECT COUNT(*) FROM tasks t WHERE t.assignee_id = p.id AND t.status = 'done') AS done_tasks,
-                (SELECT COUNT(*) FROM tasks t WHERE t.assignee_id = p.id AND t.status <> 'done') AS pending_tasks,
-                (SELECT COUNT(DISTINCT u.task_id) FROM task_updates u WHERE u.user_id = p.id AND u.work_date = CURDATE()) AS today_work,
-                (SELECT COUNT(*) FROM tasks t WHERE t.assignee_id = p.id AND t.status = 'done' AND DATE(t.updated_at) = CURDATE()) AS today_done";
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    csrf_require();
+    $action = (string) ($_POST['action'] ?? '');
 
-$where = ['1=1'];
-$params = [];
-
-if (!$isAdmin) {
-    $kids = role_children_map()[$user['role_code']] ?? [];
-    $parts = ['p.id = ?'];
-    $params[] = (int) $user['id'];
-    if ($kids) {
-        $ph = implode(',', array_fill(0, count($kids), '?'));
-        $parts[] = "p.role_code IN ({$ph})";
-        $params = array_merge($params, $kids);
+    if ($action === 'create_user') {
+        $extra = [];
+        foreach (role_permission_keys() as $k) {
+            $extra[$k] = !empty($_POST['extra'][$k]);
+        }
+        $res = task_user_create(
+            $pdo,
+            (string) ($_POST['name'] ?? ''),
+            (string) ($_POST['mobile'] ?? ''),
+            (string) ($_POST['password'] ?? ''),
+            (int) ($_POST['role_id'] ?? 0),
+            $extra
+        );
+        if (!empty($res['ok'])) {
+            header('Location: users.php?saved=1');
+            exit;
+        }
+        $flashErr = $res['error'] ?? 'Could not save user';
     }
-    $where[] = '(' . implode(' OR ', $parts) . ')';
-}
 
-if ($statusFilter !== '') {
-    $where[] = 'p.status = ?';
-    $params[] = $statusFilter;
-}
-if ($roleFilter !== '') {
-    $where[] = 'p.role_code = ?';
-    $params[] = $roleFilter;
-}
-if ($bizFilter !== '') {
-    $where[] = 'p.biz_code = ?';
-    $params[] = $bizFilter;
-}
-if ($regionFilter !== '') {
-    $where[] = 'p.region_code = ?';
-    $params[] = $regionFilter;
-}
-if ($districtFilter !== '') {
-    $where[] = 'p.district_code = ?';
-    $params[] = $districtFilter;
-}
-if ($villageFilter !== '') {
-    $where[] = '(p.village_lgd = ? OR p.village_name LIKE ?)';
-    $params[] = $villageFilter;
-    $params[] = '%' . $villageFilter . '%';
-}
-if ($q !== '') {
-    $where[] = '(p.name LIKE ? OR p.mobile LIKE ? OR p.village_name LIKE ?)';
-    $like = '%' . $q . '%';
-    $params[] = $like;
-    $params[] = $like;
-    $params[] = $like;
-}
-
-$whereSql = implode(' AND ', $where);
-$countSt = $pdo->prepare("SELECT COUNT(*) FROM people p WHERE {$whereSql}");
-$countSt->execute($params);
-$total = (int) $countSt->fetchColumn();
-if ($doExport) {
-    $page = 1;
-    $pages = 1;
-    $offset = 0;
-    $fetchLimit = min(5000, max($total, 1));
-} else {
-    $meta = page_meta($total, $page, $perPage);
-    $page = $meta['page'];
-    $pages = $meta['pages'];
-    $offset = $meta['offset'];
-    $fetchLimit = $perPage;
-}
-
-$sql = "SELECT p.*, r.name_full AS role_full, r.sort_order,
-               s.name AS senior_name, s.role_code AS senior_role,
-               {$taskSelect}
-        FROM people p
-        LEFT JOIN roles r ON r.code = p.role_code
-        LEFT JOIN people s ON s.id = p.reporting_senior_id
-        WHERE {$whereSql}
-        ORDER BY
-          CASE WHEN p.role_code = 'ADMIN' THEN 0 ELSE 1 END,
-          CASE WHEN p.id = " . (int) $user['id'] . " THEN 0 ELSE 1 END,
-          COALESCE(r.sort_order, 999),
-          p.name
-        LIMIT {$fetchLimit} OFFSET {$offset}";
-$st = $pdo->prepare($sql);
-$st->execute($params);
-$rows = $st->fetchAll();
-
-$bizList = biz_list($pdo);
-$bizMap = [];
-foreach ($bizList as $b) {
-    $bizMap[$b['code']] = $b['name_mr'];
-}
-
-// Filter option lists from visible scope (ignore current status/biz/role filters for options breadth)
-$optWhere = ['1=1'];
-$optParams = [];
-if (!$isAdmin) {
-    $kids = role_children_map()[$user['role_code']] ?? [];
-    $parts = ['p.id = ?'];
-    $optParams[] = (int) $user['id'];
-    if ($kids) {
-        $ph = implode(',', array_fill(0, count($kids), '?'));
-        $parts[] = "p.role_code IN ({$ph})";
-        $optParams = array_merge($optParams, $kids);
+    if ($action === 'set_password') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $res = task_user_set_password($pdo, $id, (string) ($_POST['password'] ?? ''));
+        if (!empty($res['ok'])) {
+            header('Location: users.php?pwd=1');
+            exit;
+        }
+        $flashErr = $res['error'] ?? 'Could not set password';
     }
-    $optWhere[] = '(' . implode(' OR ', $parts) . ')';
-}
-$optSql = implode(' AND ', $optWhere);
 
-$regions = $pdo->prepare(
-    "SELECT DISTINCT p.region_code AS code, COALESCE(reg.name_mr, p.region_code) AS name
-     FROM people p
-     LEFT JOIN regions reg ON CAST(reg.region_code AS CHAR) = CAST(p.region_code AS CHAR)
-     WHERE {$optSql} AND p.region_code IS NOT NULL AND p.region_code <> ''
-     ORDER BY name"
-);
-$regions->execute($optParams);
-$regionOpts = $regions->fetchAll();
-
-$districts = $pdo->prepare(
-    "SELECT DISTINCT p.district_code AS code, COALESCE(d.name_mr, p.district_code) AS name
-     FROM people p
-     LEFT JOIN districts d ON CAST(d.lgd_code AS CHAR) = CAST(p.district_code AS CHAR)
-     WHERE {$optSql} AND p.district_code IS NOT NULL AND p.district_code <> ''
-     ORDER BY name"
-);
-$districts->execute($optParams);
-$districtOpts = $districts->fetchAll();
-
-$villages = $pdo->prepare(
-    "SELECT DISTINCT p.village_lgd AS code, COALESCE(NULLIF(p.village_name,''), p.village_lgd) AS name
-     FROM people p
-     WHERE {$optSql} AND p.village_lgd IS NOT NULL AND p.village_lgd <> '' AND p.village_lgd <> '0'
-     ORDER BY name
-     LIMIT 400"
-);
-$villages->execute($optParams);
-$villageOpts = $villages->fetchAll();
-
-$allRoles = role_list();
-
-$usersQuery = [
-    'q' => $q,
-    'status' => $statusFilter === '' ? 'all' : $statusFilter,
-    'role' => $roleFilter,
-    'biz' => $bizFilter,
-    'region' => $regionFilter,
-    'district' => $districtFilter,
-    'village' => $villageFilter,
-    'per_page' => $perPage,
-];
-
-if ($doExport) {
-    $out = [];
-    foreach ($rows as $r) {
-        $out[] = [
-            $r['id'],
-            $r['name'],
-            format_mobile($r['mobile'] ?? null, ''),
-            $r['role_full'] ?? $r['role_code'],
-            $r['biz_code'] ?? '',
-            $r['village_name'] ?? $r['village_lgd'] ?? '',
-            $r['senior_name'] ?? '',
-            $r['done_tasks'] ?? 0,
-            $r['pending_tasks'] ?? 0,
-            $r['total_tasks'] ?? 0,
-            $r['status'] ?? '',
-        ];
+    if ($action === 'set_role') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $res = task_user_set_role($pdo, $id, (int) ($_POST['role_id'] ?? 0));
+        if (!empty($res['ok'])) {
+            header('Location: users.php?role=1');
+            exit;
+        }
+        $flashErr = $res['error'] ?? 'Could not change role';
     }
-    csv_download('gaomaja_users_' . date('Ymd_His') . '.csv', [
-        'ID', 'नाव', 'मोबाईल', 'पद', 'व्यवसाय', 'गाव', 'वरिष्ठ', 'पूर्ण', 'बाकी', 'एकूण', 'स्थिती',
-    ], $out);
+
+    if ($action === 'load_special') {
+        $id = (int) ($_POST['special_user_id'] ?? 0);
+        header('Location: users.php?user=' . $id . '#special-access');
+        exit;
+    }
+
+    if ($action === 'set_special') {
+        $id = (int) ($_POST['special_user_id'] ?? 0);
+        $extra = [];
+        foreach (role_permission_keys() as $k) {
+            $extra[$k] = !empty($_POST['extra'][$k]);
+        }
+        $row = $id > 0 ? task_user_get($pdo, $id) : null;
+        $slug = '';
+        if ($row && !empty($row['role_id'])) {
+            $r = role_get($pdo, (int) $row['role_id']);
+            $slug = (string) ($r['slug'] ?? '');
+        }
+        if ($slug === 'admin' || ($row['role'] ?? '') === 'admin') {
+            $flashErr = 'Admin ke liye special access change nahi hota';
+            $specialUserId = $id;
+        } else {
+            $res = task_user_set_extra_permissions($pdo, $id, $extra);
+            if (!empty($res['ok'])) {
+                header('Location: users.php?user=' . $id . '&ok=1#special-access');
+                exit;
+            }
+            $flashErr = $res['error'] ?? 'Could not save special access';
+            $specialUserId = $id;
+        }
+    }
+
+    if ($action === 'archive_user') {
+        $id = (int) ($_POST['id'] ?? 0);
+        $row = $id > 0 ? task_user_get($pdo, $id) : null;
+        $slug = '';
+        if ($row && !empty($row['role_id'])) {
+            $r = role_get($pdo, (int) $row['role_id']);
+            $slug = (string) ($r['slug'] ?? '');
+        }
+        if ($slug === 'admin' || ($row['role'] ?? '') === 'admin') {
+            $flashErr = 'Admin user archive nahi ho sakta';
+        } elseif ($id > 0) {
+            task_user_archive($pdo, $id);
+            header('Location: users.php?archived=1');
+            exit;
+        }
+    }
 }
+
+if (isset($_GET['saved'])) {
+    $flash = 'User added.';
+}
+if (isset($_GET['pwd'])) {
+    $flash = 'Password updated.';
+}
+if (isset($_GET['role'])) {
+    $flash = 'Role updated.';
+}
+if (isset($_GET['ok'])) {
+    $flash = 'Special access saved. User ko dubara login karna hoga.';
+}
+if (isset($_GET['archived'])) {
+    $flash = 'User archived.';
+}
+
+$users = task_users_list($pdo, true, false);
+$defaultRole = role_get_by_slug($pdo, 'user');
+$defaultRoleId = $defaultRole ? (int) $defaultRole['id'] : 0;
+
+$specialUser = $specialUserId > 0 ? task_user_get($pdo, $specialUserId) : null;
+$specialUsers = array_values(array_filter($users, static function ($u) {
+    $slug = (string) ($u['role_slug'] ?? '');
+    return $slug !== 'admin' && ($u['role'] ?? '') !== 'admin';
+}));
 ?>
 <!DOCTYPE html>
 <html lang="mr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>User list — GaoMaja</title>
+  <title>Users — GaoMaja</title>
   <?php $assetBase = ''; require __DIR__ . '/includes/assets.php'; ?>
 </head>
 <body>
-  <?php $me = $user; $pageTitle = 'Users'; require __DIR__ . '/includes/topbar.php'; ?>
+  <?php $pageTitle = 'Users'; require __DIR__ . '/includes/topbar.php'; ?>
   <main class="wrap wrap-wide">
-    <?php
-      $usersFilterActive = filter_active_count([
-          'q' => $q,
-          'status' => $statusFilter === '' ? 'all' : $statusFilter,
-          'role' => $roleFilter,
-          'biz' => $bizFilter,
-          'region' => $regionFilter,
-          'district' => $districtFilter,
-          'village' => $villageFilter,
-      ], [
-          'q' => '',
-          'status' => 'active',
-          'role' => '',
-          'biz' => '',
-          'region' => '',
-          'district' => '',
-          'village' => '',
-      ]);
-    ?>
-    <div class="page-hero">
-      <h1>Users<?= $isAdmin ? ' · Admin' : '' ?> <span class="pill"><?= (int) $total ?></span></h1>
-      <p class="muted"><?= $isAdmin ? 'सर्व users' : 'स्वतः + खालील पद' ?> · 20 / पृष्ठ · Profile / Edit / Task</p>
-    </div>
-    <div class="toolbar-row">
-      <div class="ux-actions" style="margin:0;width:auto;flex:1">
-        <a class="btn" href="location.php">+ User जोडा</a>
+    <header class="gm-page-head">
+      <div class="gm-page-head-main">
+        <p class="gm-page-kicker">Master</p>
+        <h1 class="gm-page-title">Users</h1>
       </div>
-      <?php filter_toolbar('fdUsers', $usersFilterActive, 'users.php'); ?>
-    </div>
+      <div class="gm-page-head-actions">
+        <a class="btn secondary" href="roles.php">Role Master</a>
+        <a class="btn secondary" href="other_todos.php">Other Tasks</a>
+      </div>
+    </header>
 
-    <?php filter_drawer_begin('fdUsers', 'Users फिल्टर'); ?>
-    <form method="get" class="filter-drawer-form">
-      <div class="filter-drawer-fields">
-        <div class="field">
-          <label for="q">शोध</label>
-          <input type="search" id="q" name="q" value="<?= e($q) ?>" placeholder="नाव / मोबाईल / गाव">
-        </div>
-        <div class="field">
-          <label for="status">स्थिती</label>
-          <select id="status" name="status">
-            <option value="active" <?= $statusFilter === 'active' ? 'selected' : '' ?>>Active</option>
-            <option value="inactive" <?= $statusFilter === 'inactive' ? 'selected' : '' ?>>Inactive</option>
-            <option value="all" <?= $statusFilter === '' ? 'selected' : '' ?>>सर्व</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="role">पद</label>
-          <select id="role" name="role">
-            <option value="">-- सर्व --</option>
-            <?php foreach ($allRoles as $r): ?>
-              <option value="<?= e($r['code']) ?>" <?= $roleFilter === $r['code'] ? 'selected' : '' ?>>
-                <?= e($r['name_full'] ?? $r['code']) ?>
-              </option>
-            <?php endforeach; ?>
-            <?php if ($isAdmin): ?>
-              <option value="ADMIN" <?= $roleFilter === 'ADMIN' ? 'selected' : '' ?>>ADMIN</option>
-            <?php endif; ?>
-          </select>
-        </div>
-        <div class="field">
-          <label for="biz">व्यवसाय</label>
-          <select id="biz" name="biz">
-            <option value="">-- सर्व --</option>
-            <?php foreach ($bizList as $b): ?>
-              <option value="<?= e($b['code']) ?>" <?= $bizFilter === $b['code'] ? 'selected' : '' ?>>
-                <?= e($b['name_mr']) ?>
-              </option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="field">
-          <label for="region">रिजन</label>
-          <select id="region" name="region">
-            <option value="">-- सर्व --</option>
-            <?php foreach ($regionOpts as $o): ?>
-              <option value="<?= e($o['code']) ?>" <?= $regionFilter === $o['code'] ? 'selected' : '' ?>>
-                <?= e($o['name']) ?>
-              </option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="field">
-          <label for="district">जिल्हा</label>
-          <select id="district" name="district">
-            <option value="">-- सर्व --</option>
-            <?php foreach ($districtOpts as $o): ?>
-              <option value="<?= e($o['code']) ?>" <?= $districtFilter === $o['code'] ? 'selected' : '' ?>>
-                <?= e($o['name']) ?>
-              </option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="field">
-          <label for="village">गाव</label>
-          <select id="village" name="village">
-            <option value="">-- सर्व --</option>
-            <?php foreach ($villageOpts as $o): ?>
-              <option value="<?= e($o['code']) ?>" <?= $villageFilter === $o['code'] ? 'selected' : '' ?>>
-                <?= e($o['name']) ?>
-              </option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-      </div>
-      <div class="filter-drawer-actions">
-        <button class="btn" type="submit">लागू करा</button>
-        <a class="btn secondary" href="users.php">Reset</a>
-      </div>
-    </form>
-    <?php filter_drawer_end(); ?>
+    <?php if ($flash): ?><div class="alert ok"><p><?= e($flash) ?></p></div><?php endif; ?>
+    <?php if ($flashErr): ?><div class="alert err"><p><?= e($flashErr) ?></p></div><?php endif; ?>
 
-    <?php if (!$rows): ?>
-      <div class="alert ok">
-        <p>User सापडले नाहीत. <a href="location.php">Location → user जोडा</a></p>
+    <section class="ux-panel" id="special-access">
+      <div class="ux-panel-head">
+        <h2>Special access</h2>
+        <span class="muted">Kisi ek user ko role se zyada access</span>
       </div>
-    <?php else: ?>
-      <?php
-        render_list_bar(
-            page_range_label($total, $page, $perPage) . ' · पृष्ठ ' . $page . '/' . $pages,
-            'users.php?' . page_qs($usersQuery, ['export' => 'csv'])
-        );
-      ?>
-      <div class="xsheet-meta"><strong>Sheet · Users</strong><span>Page <?= (int) $page ?> · <?= count($rows) ?> rows</span></div>
-      <div class="xsheet-wrap table-scroll">
-        <table class="table xsheet data-dense">
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>नाव</th>
-              <th>मोबाईल</th>
-              <th>पद</th>
-              <th>व्यवसाय</th>
-              <th>लोकेशन</th>
-              <th>वरिष्ठ</th>
-              <th class="num">पूर्ण</th>
-              <th class="num">बाकी</th>
-              <th class="num">एकूण</th>
-              <th>स्थिती</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            <?php $i = (($page - 1) * $perPage) + 1; foreach ($rows as $r): ?>
-              <?php
-                $isSuper = ($r['role_code'] ?? '') === 'ADMIN';
-                $canManage = can_manage_person($user, $r);
-                $canAssign = !$isSuper && can_assign_to((string) $user['role_code'], (string) $r['role_code'])
-                    && (int) $r['id'] !== (int) $user['id']
-                    && ($r['status'] ?? '') === 'active';
-                $locBits = array_filter([
-                    $r['village_name'] ?? '',
-                    $r['district_code'] ? '' : '',
-                ]);
-                $loc = trim((string) ($r['village_name'] ?? ''));
-                if ($loc === '') {
-                    $loc = (string) ($r['village_lgd'] ?? '—');
-                }
-              ?>
-              <tr class="<?= $isSuper ? 'row-admin' : '' ?>">
-                <td><?= $i++ ?></td>
-                <td>
-                  <strong><?= e($r['name']) ?></strong>
-                  <?php if ($isSuper): ?><span class="pill">Super Admin</span><?php endif; ?>
-                </td>
-                <td><span class="mobile-display"><code><?= e(format_mobile($r['mobile'] ?? '')) ?></code></span></td>
-                <td><?= e($r['role_full'] ?? $r['role_code']) ?></td>
-                <td><?= e(!empty($r['biz_code']) ? ($bizMap[$r['biz_code']] ?? $r['biz_code']) : '—') ?></td>
-                <td><?= e($loc !== '' ? $loc : '—') ?></td>
-                <td>
-                  <?php if (!empty($r['senior_name'])): ?>
-                    <?= e($r['senior_name']) ?>
-                    <span class="muted">(<?= e($r['senior_role']) ?>)</span>
-                  <?php else: ?>
-                    —
-                  <?php endif; ?>
-                </td>
-                <td><span class="pill pill-ok"><?= (int) $r['done_tasks'] ?></span></td>
-                <td><span class="pill pill-warn"><?= (int) $r['pending_tasks'] ?></span></td>
-                <td><strong><?= (int) $r['total_tasks'] ?></strong></td>
-                <td>
-                  <?php if (($r['status'] ?? '') === 'active'): ?>
-                    <span class="pill pill-ok">active</span>
-                  <?php else: ?>
-                    <span class="pill pill-warn"><?= e($r['status'] ?? 'inactive') ?></span>
-                  <?php endif; ?>
-                </td>
-                <td style="white-space:nowrap">
-                  <a class="btn secondary" style="padding:5px 9px;font-size:0.8rem"
-                     href="profile.php?id=<?= (int) $r['id'] ?>">Profile</a>
-                  <?php if ($canManage && (!$isSuper || (int) $r['id'] === (int) $user['id'])): ?>
-                    <a class="btn secondary" style="padding:5px 9px;font-size:0.8rem"
-                       href="user_edit.php?id=<?= (int) $r['id'] ?>">Edit</a>
-                  <?php endif; ?>
-                  <?php if ($canAssign): ?>
-                    <a class="btn blue" style="padding:5px 9px;font-size:0.8rem"
-                       href="profile.php?id=<?= (int) $r['id'] ?>#assign">Task</a>
-                  <?php endif; ?>
-                </td>
-              </tr>
-            <?php endforeach; ?>
-          </tbody>
-        </table>
+      <div style="padding:16px">
+        <form method="get" class="gm-task-form" style="padding:0;border:0;box-shadow:none;background:transparent;margin-bottom:14px">
+          <div class="field" style="margin:0;max-width:420px">
+            <label for="user">User name *</label>
+            <select id="user" name="user" required onchange="this.form.submit()">
+              <option value="">— Select user name —</option>
+              <?php foreach ($specialUsers as $u): ?>
+                <option value="<?= (int) $u['id'] ?>"<?= $specialUserId === (int) $u['id'] ? ' selected' : '' ?>>
+                  <?= e($u['name']) ?>
+                  <?php if (!empty($u['role_label'])): ?> (<?= e($u['role_label']) ?>)<?php endif; ?>
+                </option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+        </form>
+
+        <?php if ($specialUser): ?>
+          <form method="post">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="set_special">
+            <input type="hidden" name="special_user_id" value="<?= (int) $specialUser['id'] ?>">
+            <p style="margin:0 0 10px">
+              <strong><?= e((string) $specialUser['name']) ?></strong>
+              <span class="muted">— checkboxes se special access do (role ke upar)</span>
+            </p>
+            <?= role_permissions_checkboxes('extra', role_normalize_permissions($specialUser['extra_permissions'] ?? [])) ?>
+            <div class="gm-task-form-actions" style="margin-top:12px">
+              <button class="btn" type="submit">Save special access</button>
+            </div>
+          </form>
+        <?php elseif (!$specialUsers): ?>
+          <p class="muted" style="margin:0">Pehle neeche user add karo, phir yahan name select karke special access do.</p>
+        <?php else: ?>
+          <p class="muted" style="margin:0">Upar se user name select karo.</p>
+        <?php endif; ?>
       </div>
-      <?php render_pager('users.php', $usersQuery, $page, $pages); ?>
-    <?php endif; ?>
+    </section>
+
+    <section class="ux-panel">
+      <div class="ux-panel-head">
+        <h2>Add user</h2>
+      </div>
+      <div style="padding:16px">
+        <form method="post" class="cascade gm-task-form" style="padding:0;border:0;box-shadow:none;background:transparent">
+          <?= csrf_field() ?>
+          <input type="hidden" name="action" value="create_user">
+          <div class="gm-task-form-grid">
+            <div class="field gm-task-form-title">
+              <label for="name">User name *</label>
+              <input type="text" id="name" name="name" required maxlength="191" placeholder="e.g. Ramesh">
+            </div>
+            <div class="field">
+              <label for="mobile">Mobile * (login)</label>
+              <?= mobile_input('mobile', 'mobile', null, ['required' => true]) ?>
+            </div>
+            <div class="field">
+              <label for="password">Password *</label>
+              <input type="text" id="password" name="password" required minlength="4" maxlength="72" placeholder="Login password">
+            </div>
+            <div class="field">
+              <label for="role_id">Role *</label>
+              <select id="role_id" name="role_id" required>
+                <?php foreach ($roles as $r): ?>
+                  <option value="<?= (int) $r['id'] ?>"<?= $defaultRoleId === (int) $r['id'] ? ' selected' : '' ?>>
+                    <?= e($r['name']) ?>
+                  </option>
+                <?php endforeach; ?>
+              </select>
+            </div>
+          </div>
+          <div class="gm-task-form-actions">
+            <button class="btn" type="submit">Add user</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section class="ux-panel">
+      <div class="ux-panel-head">
+        <h2>Active users</h2>
+        <span class="muted"><?= count($users) ?> user<?= count($users) === 1 ? '' : 's' ?></span>
+      </div>
+      <div style="padding:16px">
+        <?php if (!$users): ?>
+          <p class="muted" style="margin:0">Abhi koi user nahi.</p>
+        <?php else: ?>
+          <div class="table-scroll">
+            <table class="table" style="margin:0;border:0;box-shadow:none">
+              <thead>
+                <tr>
+                  <th>User name</th>
+                  <th>Mobile</th>
+                  <th>Role</th>
+                  <th>Special access</th>
+                  <th>Set password</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <?php foreach ($users as $u): ?>
+                  <?php
+                    $slug = (string) ($u['role_slug'] ?? '');
+                    $isAdminUser = $slug === 'admin' || ($u['role'] ?? '') === 'admin';
+                    $rid = (int) ($u['role_id'] ?? 0);
+                    $extra = role_normalize_permissions($u['extra_permissions'] ?? []);
+                    $extraOn = [];
+                    foreach ($extra as $k => $v) {
+                        if ($v) {
+                            $extraOn[] = $permDefs[$k] ?? $k;
+                        }
+                    }
+                  ?>
+                  <tr>
+                    <td><strong><?= e($u['name']) ?></strong></td>
+                    <td class="muted"><?= e(format_mobile($u['mobile'] ?? null)) ?></td>
+                    <td>
+                      <form method="post" style="margin:0">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="set_role">
+                        <input type="hidden" name="id" value="<?= (int) $u['id'] ?>">
+                        <select name="role_id" onchange="this.form.submit()" <?= $isAdminUser ? 'disabled' : '' ?>>
+                          <?php foreach ($roles as $r): ?>
+                            <option value="<?= (int) $r['id'] ?>"<?= $rid === (int) $r['id'] ? ' selected' : '' ?>>
+                              <?= e($r['name']) ?>
+                            </option>
+                          <?php endforeach; ?>
+                        </select>
+                      </form>
+                    </td>
+                    <td style="max-width:240px">
+                      <div class="muted" style="font-size:12px;margin-bottom:6px">
+                        <?= $extraOn ? e(implode(', ', $extraOn)) : '—' ?>
+                      </div>
+                      <?php if (!$isAdminUser): ?>
+                        <a class="btn secondary" href="users.php?user=<?= (int) $u['id'] ?>#special-access">Special access</a>
+                      <?php endif; ?>
+                    </td>
+                    <td>
+                      <form method="post" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="action" value="set_password">
+                        <input type="hidden" name="id" value="<?= (int) $u['id'] ?>">
+                        <input type="password" name="password" required minlength="4" maxlength="72" placeholder="New password" style="max-width:140px">
+                        <button class="btn secondary" type="submit">Save</button>
+                      </form>
+                    </td>
+                    <td>
+                      <?php if (!$isAdminUser): ?>
+                        <form method="post" style="display:inline" onsubmit="return confirm('Archive this user?');">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="action" value="archive_user">
+                          <input type="hidden" name="id" value="<?= (int) $u['id'] ?>">
+                          <button class="btn secondary" type="submit">Archive</button>
+                        </form>
+                      <?php else: ?>
+                        <span class="muted">—</span>
+                      <?php endif; ?>
+                    </td>
+                  </tr>
+                <?php endforeach; ?>
+              </tbody>
+            </table>
+          </div>
+        <?php endif; ?>
+      </div>
+    </section>
   </main>
   <?php require __DIR__ . '/includes/app_end.php'; ?>
 </body>

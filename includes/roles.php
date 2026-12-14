@@ -1,269 +1,393 @@
 <?php
 
-/**
- * पद — GMUF Project पदरचना (डेमो सारखे)
- * व्यवसाय (शेळी/कुक्कुट/दुग्ध/शॉपी) = category, पद नाही.
- */
-function role_list(): array
+require_once __DIR__ . '/db.php';
+
+/** Available access permissions (Role Master + user extra access) */
+function role_permission_defs(): array
 {
     return [
-        [
-            'code' => 'MD',
-            'name_mr' => 'मॅनेजिंग डायरेक्टर',
-            'name_full' => 'मॅनेजिंग डायरेक्टर (MD)',
-            'name_en' => 'Managing Director',
-            'level' => 4,
-            'unit' => 'vidhansabha',
-            'parent_code' => null,
-            'gender_rule' => null,
-            'needs_biz' => false,
-        ],
-        [
-            'code' => 'ED',
-            'name_mr' => 'एक्झिक्युटिव्ह डायरेक्टर',
-            'name_full' => 'एक्झिक्युटिव्ह डायरेक्टर (ED)',
-            'name_en' => 'Executive Director',
-            'level' => 4,
-            'unit' => 'vidhansabha',
-            'parent_code' => 'MD',
-            'gender_rule' => null,
-            'needs_biz' => true,
-        ],
-        [
-            'code' => 'CC',
-            'name_mr' => 'सर्कल कोऑर्डिनेटर / असिस्टंट डायरेक्टर',
-            'name_full' => 'सर्कल कोऑर्डिनेटर / असिस्टंट डायरेक्टर (CC)',
-            'name_en' => 'Circle Coordinator',
-            'level' => 3,
-            'unit' => 'circle',
-            'parent_code' => 'MD',
-            'gender_rule' => 'F',
-            'needs_biz' => false,
-        ],
-        [
-            'code' => 'PD',
-            'name_mr' => 'पर्चेस डायरेक्टर',
-            'name_full' => 'पर्चेस डायरेक्टर (PD)',
-            'name_en' => 'Purchase Director',
-            'level' => 3,
-            'unit' => 'circle',
-            'parent_code' => 'MD',
-            'gender_rule' => 'M',
-            'needs_biz' => false,
-        ],
-        [
-            'code' => 'FD',
-            'name_mr' => 'फिल्ड डायरेक्टर',
-            'name_full' => 'फिल्ड डायरेक्टर (FD)',
-            'name_en' => 'Field Director',
-            'level' => 2,
-            'unit' => 'gramsangh',
-            'parent_code' => 'CC',
-            'gender_rule' => 'F',
-            'needs_biz' => false,
-        ],
-        [
-            'code' => 'UGL',
-            'name_mr' => 'उद्योग ग्रुप लीडर',
-            'name_full' => 'उद्योग ग्रुप लीडर (UGL)',
-            'name_en' => 'Udyog Group Leader',
-            'level' => 2,
-            'unit' => 'village',
-            'parent_code' => 'FD',
-            'gender_rule' => 'F',
-            'needs_biz' => false, // shop category अलग (later)
-        ],
-        [
-            'code' => 'FARMER',
-            'name_mr' => 'शेतकरी उद्योजक / भागीदार',
-            'name_full' => 'शेतकरी उद्योजक / भागीदार (FARMER)',
-            'name_en' => 'Farmer Entrepreneur',
-            'level' => 1,
-            'unit' => 'village',
-            'parent_code' => 'UGL',
-            'gender_rule' => null,
-            'needs_biz' => true,
-        ],
-        [
-            'code' => 'US',
-            'name_mr' => 'उद्योग सखी / लाभार्थी महिला',
-            'name_full' => 'उद्योग सखी / लाभार्थी महिला (US)',
-            'name_en' => 'Udyog Sakhi',
-            'level' => 1,
-            'unit' => 'village',
-            'parent_code' => 'UGL',
-            'gender_rule' => 'F',
-            'needs_biz' => true,
-        ],
+        'location' => 'Location',
+        'users' => 'Users',
+        'roles' => 'Role Master',
+        'import_export' => 'Import / Export',
+        'my_tasks' => 'My Tasks (projects)',
+        'other_tasks_manage' => 'Other Tasks (full manage)',
+        'other_tasks_assigned' => 'Assigned Tasks (daily update)',
     ];
 }
 
-function role_codes(): array
+/** Merge role defaults + extra user checkboxes (OR). */
+function role_merge_permissions(array $rolePerms, array $extraPerms): array
 {
-    return array_column(role_list(), 'code');
-}
-
-// व्यवसाय श्रेणी master → includes/biz.php (biz_list / biz_codes)
-
-function role_by_code(string $code): ?array
-{
-    foreach (role_list() as $r) {
-        if ($r['code'] === $code) {
-            return $r;
+    $base = role_normalize_permissions($rolePerms);
+    $extra = role_normalize_permissions($extraPerms);
+    foreach ($base as $k => $on) {
+        if (!empty($extra[$k])) {
+            $base[$k] = true;
         }
     }
-    return null;
+    return $base;
 }
 
-/** Dropdown: मराठी पूर्ण रूप */
-function role_dropdown_label(array $r): string
+/** HTML checkbox grid for permissions. */
+function role_permissions_checkboxes(
+    string $inputName,
+    array $current = [],
+    bool $disabled = false
+): string {
+    $defs = role_permission_defs();
+    $current = role_normalize_permissions($current);
+    $html = '<div class="gm-role-perms">';
+    foreach ($defs as $key => $label) {
+        $checked = !empty($current[$key]);
+        $html .= '<label class="gm-role-perm">';
+        $html .= '<input type="checkbox" name="' . e($inputName) . '[' . e($key) . ']" value="1"';
+        if ($checked) {
+            $html .= ' checked';
+        }
+        if ($disabled) {
+            $html .= ' disabled';
+        }
+        $html .= '>';
+        $html .= '<span>' . e($label) . '</span>';
+        $html .= '</label>';
+    }
+    $html .= '</div>';
+    return $html;
+}
+
+function role_permission_keys(): array
 {
-    return $r['name_full'] ?? ($r['name_mr'] . ' (' . $r['code'] . ')');
+    return array_keys(role_permission_defs());
 }
 
-/**
- * Parent → child (खाली दिसणारे). व्यवसाय category वेगळी.
- */
-function role_children_map(): array
+function role_normalize_permissions($raw): array
 {
-    return [
-        'ADMIN' => ['MD', 'ED', 'CC', 'PD', 'FD', 'UGL', 'FARMER', 'US'],
-        'MD' => ['ED', 'CC', 'PD', 'FD', 'UGL', 'FARMER', 'US'],
-        'ED' => ['FARMER', 'US'],
-        'CC' => ['FD', 'UGL', 'FARMER', 'US'],
-        'PD' => [],
-        'FD' => ['UGL', 'FARMER', 'US'],
-        'UGL' => ['FARMER', 'US'],
-        'FARMER' => ['US'],
-        'US' => [],
-    ];
+    $keys = role_permission_keys();
+    $out = array_fill_keys($keys, false);
+    if (is_string($raw) && $raw !== '') {
+        $decoded = json_decode($raw, true);
+        if (is_array($decoded)) {
+            $raw = $decoded;
+        }
+    }
+    if (!is_array($raw)) {
+        return $out;
+    }
+    // list form: ['location','users']
+    if (array_is_list($raw)) {
+        foreach ($raw as $k) {
+            $k = (string) $k;
+            if (isset($out[$k])) {
+                $out[$k] = true;
+            }
+        }
+        return $out;
+    }
+    foreach ($keys as $k) {
+        $out[$k] = !empty($raw[$k]);
+    }
+    return $out;
 }
 
-function ensure_people_schema(PDO $pdo): void
+function role_permissions_encode(array $perms): string
+{
+    $norm = role_normalize_permissions($perms);
+    $list = [];
+    foreach ($norm as $k => $on) {
+        if ($on) {
+            $list[] = $k;
+        }
+    }
+    return json_encode($list, JSON_UNESCAPED_UNICODE);
+}
+
+function role_all_permissions_on(): array
+{
+    return array_fill_keys(role_permission_keys(), true);
+}
+
+function ensure_role_schema(?PDO $pdo = null): void
 {
     static $done = false;
     if ($done) {
         return;
     }
+    $pdo = $pdo ?: db();
 
-    require_once __DIR__ . '/biz.php';
-    ensure_biz_schema($pdo);
+    $pdo->exec(
+        "CREATE TABLE IF NOT EXISTS app_roles (
+          id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+          name VARCHAR(191) NOT NULL,
+          slug VARCHAR(64) NOT NULL,
+          permissions TEXT NOT NULL,
+          is_system TINYINT(1) NOT NULL DEFAULT 0,
+          status VARCHAR(20) NOT NULL DEFAULT 'active',
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_app_roles_slug (slug),
+          KEY idx_app_roles_status (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    );
 
-    $pdo->exec("CREATE TABLE IF NOT EXISTS roles (
-      code VARCHAR(32) NOT NULL PRIMARY KEY,
-      name_mr VARCHAR(191) NOT NULL,
-      name_en VARCHAR(191) DEFAULT NULL,
-      name_full VARCHAR(255) DEFAULT NULL,
-      level_no INT DEFAULT NULL,
-      unit_type VARCHAR(32) DEFAULT NULL,
-      parent_code VARCHAR(32) DEFAULT NULL,
-      gender_rule VARCHAR(10) DEFAULT NULL,
-      sort_order INT NOT NULL DEFAULT 0
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    // Seed default roles
+    $defaults = [
+        [
+            'name' => 'Admin',
+            'slug' => 'admin',
+            'is_system' => 1,
+            'permissions' => role_all_permissions_on(),
+        ],
+        [
+            'name' => 'Manager',
+            'slug' => 'manager',
+            'is_system' => 0,
+            'permissions' => [
+                'location' => true,
+                'users' => true,
+                'roles' => false,
+                'import_export' => true,
+                'my_tasks' => true,
+                'other_tasks_manage' => true,
+                'other_tasks_assigned' => true,
+            ],
+        ],
+        [
+            'name' => 'IT',
+            'slug' => 'it',
+            'is_system' => 0,
+            'permissions' => [
+                'location' => true,
+                'users' => false,
+                'roles' => false,
+                'import_export' => true,
+                'my_tasks' => true,
+                'other_tasks_manage' => false,
+                'other_tasks_assigned' => true,
+            ],
+        ],
+        [
+            'name' => 'Operation Team',
+            'slug' => 'operation',
+            'is_system' => 0,
+            'permissions' => [
+                'location' => false,
+                'users' => false,
+                'roles' => false,
+                'import_export' => false,
+                'my_tasks' => true,
+                'other_tasks_manage' => true,
+                'other_tasks_assigned' => true,
+            ],
+        ],
+        [
+            'name' => 'Marketing Team',
+            'slug' => 'marketing',
+            'is_system' => 0,
+            'permissions' => [
+                'location' => false,
+                'users' => false,
+                'roles' => false,
+                'import_export' => false,
+                'my_tasks' => true,
+                'other_tasks_manage' => false,
+                'other_tasks_assigned' => true,
+            ],
+        ],
+        [
+            'name' => 'User',
+            'slug' => 'user',
+            'is_system' => 1,
+            'permissions' => [
+                'location' => false,
+                'users' => false,
+                'roles' => false,
+                'import_export' => false,
+                'my_tasks' => false,
+                'other_tasks_manage' => false,
+                'other_tasks_assigned' => true,
+            ],
+        ],
+    ];
 
-    foreach ([
-        "ALTER TABLE roles ADD COLUMN name_full VARCHAR(255) DEFAULT NULL AFTER name_en",
-        "ALTER TABLE roles ADD COLUMN level_no INT DEFAULT NULL AFTER name_full",
-        "ALTER TABLE roles ADD COLUMN unit_type VARCHAR(32) DEFAULT NULL AFTER level_no",
-        "ALTER TABLE roles ADD COLUMN parent_code VARCHAR(32) DEFAULT NULL AFTER unit_type",
-        "ALTER TABLE roles ADD COLUMN gender_rule VARCHAR(10) DEFAULT NULL AFTER parent_code",
-    ] as $alter) {
-        try {
-            $pdo->exec($alter);
-        } catch (Throwable $e) {
-            // already exists
+    $find = $pdo->prepare('SELECT id FROM app_roles WHERE slug = ? LIMIT 1');
+    $ins = $pdo->prepare(
+        "INSERT INTO app_roles (name, slug, permissions, is_system, status)
+         VALUES (?, ?, ?, ?, 'active')"
+    );
+    foreach ($defaults as $d) {
+        $find->execute([$d['slug']]);
+        if (!$find->fetch()) {
+            $ins->execute([
+                $d['name'],
+                $d['slug'],
+                role_permissions_encode($d['permissions']),
+                (int) $d['is_system'],
+            ]);
         }
     }
 
-    $pdo->exec("CREATE TABLE IF NOT EXISTS people (
-      id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-      role_code VARCHAR(32) NOT NULL,
-      name VARCHAR(191) NOT NULL,
-      mobile VARCHAR(15) DEFAULT NULL,
-      gender VARCHAR(10) DEFAULT NULL,
-      biz_code VARCHAR(32) DEFAULT NULL,
-      village_lgd VARCHAR(32) NOT NULL,
-      village_name VARCHAR(191) DEFAULT NULL,
-      region_code VARCHAR(32) DEFAULT NULL,
-      loksabha_code VARCHAR(32) DEFAULT NULL,
-      district_code VARCHAR(32) DEFAULT NULL,
-      vidhansabha_code VARCHAR(32) DEFAULT NULL,
-      taluka_code VARCHAR(32) DEFAULT NULL,
-      panchayat_samiti_code VARCHAR(32) DEFAULT NULL,
-      zp_circle_id VARCHAR(32) DEFAULT NULL,
-      gram_panchayat_code VARCHAR(32) DEFAULT NULL,
-      status VARCHAR(32) NOT NULL DEFAULT 'active',
-      remark TEXT DEFAULT NULL,
-      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-      KEY idx_people_village (village_lgd),
-      KEY idx_people_role (role_code),
-      KEY idx_people_mobile (mobile)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-
+    // task_users.role_id
     try {
-        $pdo->exec("ALTER TABLE people ADD COLUMN biz_code VARCHAR(32) DEFAULT NULL AFTER gender");
+        $cols = $pdo->query("SHOW COLUMNS FROM task_users LIKE 'role_id'")->fetchAll();
+        if (!$cols) {
+            $pdo->exec(
+                'ALTER TABLE task_users
+                 ADD COLUMN role_id INT UNSIGNED NULL AFTER role,
+                 ADD KEY idx_task_users_role_id (role_id)'
+            );
+        }
     } catch (Throwable $e) {
-        // exists
-    }
-    try {
-        $pdo->exec("ALTER TABLE people ADD COLUMN reporting_senior_id INT UNSIGNED DEFAULT NULL AFTER biz_code");
-    } catch (Throwable $e) {
-        // exists
-    }
-    try {
-        $pdo->exec("ALTER TABLE people ADD COLUMN address VARCHAR(255) DEFAULT NULL AFTER remark");
-    } catch (Throwable $e) {
-        // exists
-    }
-    try {
-        $pdo->exec('ALTER TABLE people ADD KEY idx_people_senior (reporting_senior_id)');
-    } catch (Throwable $e) {
-        // exists
-    }
-    try {
-        $pdo->exec('ALTER TABLE people ADD KEY idx_people_region (region_code)');
-    } catch (Throwable $e) {
-        // exists
-    }
-    try {
-        $pdo->exec('ALTER TABLE people ADD KEY idx_people_district (district_code)');
-    } catch (Throwable $e) {
-        // exists
+        // ignore
     }
 
-    // Keep role master clean. Do NOT auto-delete people rows (data safety).
-    $valid = array_merge(['ADMIN'], role_codes());
-    $placeholders = implode(',', array_fill(0, count($valid), '?'));
-    $pdo->prepare("DELETE FROM roles WHERE code NOT IN ({$placeholders})")->execute($valid);
-
-    $ins = $pdo->prepare(
-        "INSERT INTO roles (code, name_mr, name_en, name_full, level_no, unit_type, parent_code, gender_rule, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE
-           name_mr = VALUES(name_mr),
-           name_en = VALUES(name_en),
-           name_full = VALUES(name_full),
-           level_no = VALUES(level_no),
-           unit_type = VALUES(unit_type),
-           parent_code = VALUES(parent_code),
-           gender_rule = VALUES(gender_rule),
-           sort_order = VALUES(sort_order)"
-    );
-
-    $i = 10;
-    foreach (role_list() as $r) {
-        $ins->execute([
-            $r['code'],
-            $r['name_mr'],
-            $r['name_en'],
-            $r['name_full'] ?? null,
-            $r['level'] ?? null,
-            $r['unit'] ?? null,
-            $r['parent_code'] ?? null,
-            $r['gender_rule'] ?? null,
-            $i,
-        ]);
-        $i += 10;
+    // Extra access checkboxes per user (on top of role)
+    try {
+        $cols = $pdo->query("SHOW COLUMNS FROM task_users LIKE 'extra_permissions'")->fetchAll();
+        if (!$cols) {
+            $pdo->exec(
+                'ALTER TABLE task_users
+                 ADD COLUMN extra_permissions TEXT NULL AFTER role_id'
+            );
+        }
+    } catch (Throwable $e) {
+        // ignore
     }
+
+    // Migrate legacy role string → role_id
+    try {
+        $pdo->exec(
+            "UPDATE task_users u
+             INNER JOIN app_roles r ON r.slug = IF(u.role = 'admin', 'admin', 'user')
+             SET u.role_id = r.id
+             WHERE u.role_id IS NULL"
+        );
+    } catch (Throwable $e) {
+        // ignore
+    }
+
     $done = true;
+}
+
+/** @return list<array<string,mixed>> */
+function roles_list(PDO $pdo, bool $activeOnly = true): array
+{
+    ensure_role_schema($pdo);
+    $sql = 'SELECT * FROM app_roles';
+    if ($activeOnly) {
+        $sql .= " WHERE status = 'active'";
+    }
+    $sql .= ' ORDER BY is_system DESC, name ASC, id ASC';
+    $rows = $pdo->query($sql)->fetchAll();
+    foreach ($rows as &$r) {
+        $r['perms'] = role_normalize_permissions($r['permissions'] ?? '[]');
+    }
+    unset($r);
+    return $rows;
+}
+
+function role_get(PDO $pdo, int $id): ?array
+{
+    ensure_role_schema($pdo);
+    $st = $pdo->prepare('SELECT * FROM app_roles WHERE id = ? LIMIT 1');
+    $st->execute([$id]);
+    $row = $st->fetch();
+    if (!$row) {
+        return null;
+    }
+    $row['perms'] = role_normalize_permissions($row['permissions'] ?? '[]');
+    return $row;
+}
+
+function role_get_by_slug(PDO $pdo, string $slug): ?array
+{
+    ensure_role_schema($pdo);
+    $st = $pdo->prepare('SELECT * FROM app_roles WHERE slug = ? LIMIT 1');
+    $st->execute([$slug]);
+    $row = $st->fetch();
+    if (!$row) {
+        return null;
+    }
+    $row['perms'] = role_normalize_permissions($row['permissions'] ?? '[]');
+    return $row;
+}
+
+function role_slugify(string $name): string
+{
+    $s = strtolower(trim($name));
+    $s = preg_replace('/[^a-z0-9]+/', '-', $s) ?? '';
+    $s = trim($s, '-');
+    if ($s === '') {
+        $s = 'role';
+    }
+    return substr($s, 0, 60);
+}
+
+function role_create(PDO $pdo, string $name, array $permissions): array
+{
+    ensure_role_schema($pdo);
+    $name = trim($name);
+    if ($name === '') {
+        return ['ok' => false, 'error' => 'Role name required'];
+    }
+    $slug = role_slugify($name);
+    $base = $slug;
+    $n = 1;
+    while (role_get_by_slug($pdo, $slug)) {
+        $slug = substr($base, 0, 50) . '-' . $n;
+        $n++;
+        if ($n > 50) {
+            return ['ok' => false, 'error' => 'Could not create unique role'];
+        }
+    }
+    $st = $pdo->prepare(
+        "INSERT INTO app_roles (name, slug, permissions, is_system, status)
+         VALUES (?, ?, ?, 0, 'active')"
+    );
+    $st->execute([$name, $slug, role_permissions_encode($permissions)]);
+    return ['ok' => true, 'id' => (int) $pdo->lastInsertId()];
+}
+
+function role_update(PDO $pdo, int $id, string $name, array $permissions): array
+{
+    ensure_role_schema($pdo);
+    $role = role_get($pdo, $id);
+    if (!$role) {
+        return ['ok' => false, 'error' => 'Role not found'];
+    }
+    $name = trim($name);
+    if ($name === '') {
+        return ['ok' => false, 'error' => 'Role name required'];
+    }
+    // Admin always keeps full access
+    if (($role['slug'] ?? '') === 'admin') {
+        $permissions = role_all_permissions_on();
+    }
+    $st = $pdo->prepare(
+        'UPDATE app_roles SET name = ?, permissions = ? WHERE id = ?'
+    );
+    $st->execute([$name, role_permissions_encode($permissions), $id]);
+    return ['ok' => true];
+}
+
+function role_archive(PDO $pdo, int $id): array
+{
+    ensure_role_schema($pdo);
+    $role = role_get($pdo, $id);
+    if (!$role) {
+        return ['ok' => false, 'error' => 'Role not found'];
+    }
+    if (!empty($role['is_system'])) {
+        return ['ok' => false, 'error' => 'System role archive nahi ho sakti'];
+    }
+    $used = $pdo->prepare(
+        "SELECT COUNT(*) FROM task_users WHERE role_id = ? AND status = 'active'"
+    );
+    $used->execute([$id]);
+    if ((int) $used->fetchColumn() > 0) {
+        return ['ok' => false, 'error' => 'Role users pe assigned hai — pehle users change karo'];
+    }
+    $st = $pdo->prepare("UPDATE app_roles SET status = 'archived' WHERE id = ?");
+    $st->execute([$id]);
+    return ['ok' => true];
 }

@@ -1,42 +1,49 @@
 <?php
 /**
- * App shell: left sidebar + top header + content open.
- * For admin/* pages set: $base = '../';
- * Optional: $pageTitle (string)
- * Close with: require app_end.php before </body>
+ * App shell — menus by Role Master permissions.
  */
-if (!isset($me) && function_exists('auth_user')) {
-    $me = auth_user();
-}
+require_once __DIR__ . '/auth.php';
+
 $base = $base ?? '';
+$locationHref = $base . 'location.php';
+$templatesHref = $base . 'templates.php';
+$usersHref = $base . 'users.php';
+$rolesHref = $base . 'roles.php';
+$myTodosHref = $base . 'my_todos.php';
+$otherTodosHref = $base . 'other_todos.php';
+$userTasksHref = $base . 'user_tasks.php';
 $logoutHref = $base . 'logout.php';
 $loginHref = $base . 'login.php';
-$dashHref = $base . 'dashboard.php';
-$usersHref = $base . 'users.php';
-$reportsHref = $base . 'reports.php';
-$tasksHref = $base . 'tasks.php';
-$projectHref = $base . 'project.php';
-$projectDailyHref = $base . 'project_daily.php';
-$projectBankHref = $base . 'project_bank.php';
-$projectDiaryHref = $base . 'project_diary.php';
-$projectApproveHref = $base . 'project_approvals.php';
-$indexHref = $base . 'location.php';
-$locationHref = $indexHref;
-$settingsHref = $base . 'settings.php';
-$profileSelfHref = $base . 'profile.php?id=' . (int) ($me['id'] ?? 0);
-$adminHref = ($base === '../') ? 'index.php' : 'admin/';
 
 $script = basename($_SERVER['SCRIPT_NAME'] ?? '');
-$inAdmin = (strpos(str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? ''), '/admin/') !== false);
-$isAdminUser = !empty($me) && function_exists('auth_is_admin') && auth_is_admin($me);
 $pageTitle = $pageTitle ?? '';
 
-$navOn = static function (array $files) use ($script, $inAdmin): string {
-    if (in_array('__admin__', $files, true) && $inAdmin) {
-        return ' is-on';
-    }
-    return in_array($script, $files, true) ? ' is-on' : '';
-};
+$authName = auth_display_name();
+$roleName = auth_role_name();
+
+$canLocation = auth_can('location');
+$canUsers = auth_can('users');
+$canRoles = auth_can('roles');
+$canImport = auth_can('import_export');
+$canMyTasks = auth_can('my_tasks');
+$canOtherManage = auth_can('other_tasks_manage');
+$canAssigned = auth_can('other_tasks_assigned');
+
+$showMaster = $canLocation || $canUsers || $canRoles || $canImport;
+$showTasks = $canMyTasks || $canOtherManage;
+$assignedOnly = $canAssigned && !$canOtherManage && !$canMyTasks && !$showMaster;
+
+$masterPages = ['location.php', 'import.php', 'templates.php', 'download_template.php', 'download_export.php', 'users.php', 'roles.php'];
+$masterOpen = $showMaster && in_array($script, $masterPages, true);
+$templatesOn = in_array($script, ['templates.php', 'download_template.php', 'download_export.php', 'import.php'], true);
+$usersOn = $script === 'users.php';
+$rolesOn = $script === 'roles.php';
+
+$myTaskPages = ['projects.php', 'todos.php', 'my_todos.php', 'todo_view.php'];
+$taskOpen = $showTasks && in_array($script, array_merge($myTaskPages, ['other_todos.php', 'other_todo_view.php']), true);
+$myTasksOn = in_array($script, $myTaskPages, true);
+$otherTasksOn = $script === 'other_todos.php' || ($script === 'other_todo_view.php' && $canOtherManage);
+$userTasksOn = $script === 'user_tasks.php' || ($script === 'other_todo_view.php' && !$canOtherManage && $canAssigned);
 
 if (function_exists('csrf_token')) {
     $csrfTok = csrf_token();
@@ -44,18 +51,7 @@ if (function_exists('csrf_token')) {
     $csrfTok = '';
 }
 
-/* Field workers: simplified menu */
-$isFieldLite = !empty($me)
-    && !$isAdminUser
-    && in_array((string) ($me['role_code'] ?? ''), ['FARMER', 'US'], true);
-
-$initial = 'U';
-if (!empty($me)) {
-    $initial = (string) ($me['name'] ?? 'U');
-    $initial = function_exists('mb_substr')
-        ? mb_substr($initial, 0, 1, 'UTF-8')
-        : substr($initial, 0, 1);
-}
+$brandHref = auth_home_url();
 ?>
 <meta name="csrf-token" content="<?= e($csrfTok) ?>">
 <script>window.GM_CSRF = <?= json_encode($csrfTok, JSON_UNESCAPED_UNICODE) ?>;</script>
@@ -63,122 +59,73 @@ if (!empty($me)) {
 <div class="app-shell">
   <aside class="app-sidebar" id="appSidebar" aria-label="Main menu">
     <div class="app-sidebar-brand">
-      <a href="<?= e(!empty($me) ? $dashHref : $loginHref) ?>">GaoMaja</a>
-      <button type="button" class="app-sidebar-close d-lg-none" id="sidebarClose" aria-label="Close">×</button>
+      <a href="<?= e($base . $brandHref) ?>" class="app-brand-link">
+        <span class="app-brand-mark" aria-hidden="true">G</span>
+        <span class="app-brand-text">GaoMaja</span>
+      </a>
     </div>
 
-    <?php if (!empty($me)): ?>
-      <nav class="app-side-nav">
-        <div class="app-nav-group">
-          <div class="app-nav-label">मुख्य</div>
-          <a class="app-side-link<?= $navOn(['dashboard.php', 'home.php']) ?>" href="<?= e($dashHref) ?>">
-            <span class="app-side-ico">▣</span>
-            <span class="app-side-text">Dashboard</span>
-          </a>
-        </div>
-
-        <?php if (!$isFieldLite): ?>
-          <div class="app-nav-group">
-            <div class="app-nav-label">व्यवस्थापन</div>
-            <?php if ($isAdminUser): ?>
-              <a class="app-side-link<?= $navOn(['__admin__']) ?>" href="<?= e($adminHref) ?>">
-                <span class="app-side-ico">⚙</span>
-                <span class="app-side-text">Admin</span>
-              </a>
-            <?php endif; ?>
-            <a class="app-side-link<?= (!$inAdmin && in_array($script, ['location.php', 'index.php'], true)) ? ' is-on' : '' ?>" href="<?= e($locationHref) ?>">
-              <span class="app-side-ico">⌖</span>
-              <span class="app-side-text">Location</span>
-            </a>
-            <a class="app-side-link<?= $navOn(['users.php', 'user_edit.php']) ?>" href="<?= e($usersHref) ?>">
-              <span class="app-side-ico">☺</span>
-              <span class="app-side-text">Users</span>
-            </a>
-          </div>
-        <?php endif; ?>
-
-        <div class="app-nav-group">
-          <div class="app-nav-label">काम</div>
-          <a class="app-side-link<?= $navOn(['project.php', 'project_gs.php', 'project_village.php']) ?>" href="<?= e($projectHref) ?>">
-            <span class="app-side-ico">⌂</span>
-            <span class="app-side-text">प्रकल्प</span>
-          </a>
-          <a class="app-side-link<?= $navOn(['project_daily.php']) ?>" href="<?= e($projectDailyHref) ?>">
-            <span class="app-side-ico">◎</span>
-            <span class="app-side-text">D01 दैनंदिन</span>
-          </a>
-          <a class="app-side-link<?= $navOn(['project_bank.php']) ?>" href="<?= e($projectBankHref) ?>">
-            <span class="app-side-ico">₹</span>
-            <span class="app-side-text">बँक बोर्ड</span>
-          </a>
-          <a class="app-side-link<?= $navOn(['project_diary.php']) ?>" href="<?= e($projectDiaryHref) ?>">
-            <span class="app-side-ico">✎</span>
-            <span class="app-side-text">डायरी</span>
-          </a>
-          <?php if ($isAdminUser || (!$isFieldLite && in_array((string) ($me['role_code'] ?? ''), ['MD', 'ED', 'CC', 'PD', 'FD', 'ADMIN'], true))): ?>
-            <a class="app-side-link<?= $navOn(['project_approvals.php']) ?>" href="<?= e($projectApproveHref) ?>">
-              <span class="app-side-ico">✓</span>
-              <span class="app-side-text">मंजुरी</span>
-            </a>
+    <nav class="app-side-nav">
+      <?php if ($showMaster): ?>
+      <div class="app-nav-group wp-menu<?= $masterOpen ? ' is-open' : '' ?>" data-wp-menu>
+        <button type="button" class="app-side-link wp-menu-toggle<?= $masterOpen ? ' is-on' : '' ?>" aria-expanded="<?= $masterOpen ? 'true' : 'false' ?>" data-wp-toggle>
+          <span class="app-side-ico" aria-hidden="true">▣</span>
+          <span class="app-side-text">Master</span>
+          <span class="wp-menu-arrow" aria-hidden="true"></span>
+        </button>
+        <div class="wp-submenu"<?= $masterOpen ? '' : ' hidden' ?>>
+          <?php if ($canLocation): ?>
+            <a class="wp-submenu-link<?= $script === 'location.php' ? ' is-on' : '' ?>" href="<?= e($locationHref) ?>">Location</a>
           <?php endif; ?>
-          <a class="app-side-link<?= $navOn(['tasks.php', 'task.php']) ?>" href="<?= e($tasksHref) ?>">
-            <span class="app-side-ico">☑</span>
-            <span class="app-side-text">Tasks</span>
-          </a>
-          <?php if (!$isFieldLite || $isAdminUser): ?>
-            <a class="app-side-link<?= $navOn(['reports.php']) ?>" href="<?= e($reportsHref) ?>">
-              <span class="app-side-ico">▤</span>
-              <span class="app-side-text">Reports</span>
-            </a>
+          <?php if ($canRoles): ?>
+            <a class="wp-submenu-link<?= $rolesOn ? ' is-on' : '' ?>" href="<?= e($rolesHref) ?>">Role Master</a>
+          <?php endif; ?>
+          <?php if ($canUsers): ?>
+            <a class="wp-submenu-link<?= $usersOn ? ' is-on' : '' ?>" href="<?= e($usersHref) ?>">Users</a>
+          <?php endif; ?>
+          <?php if ($canImport): ?>
+            <a class="wp-submenu-link<?= $templatesOn ? ' is-on' : '' ?>" href="<?= e($templatesHref) ?>">Import / Export</a>
           <?php endif; ?>
         </div>
+      </div>
+      <?php endif; ?>
 
-        <div class="app-nav-group">
-          <div class="app-nav-label">खाते</div>
-          <a class="app-side-link<?= $navOn(['profile.php']) ?>" href="<?= e($profileSelfHref) ?>">
-            <span class="app-side-ico">◉</span>
-            <span class="app-side-text">Profile</span>
-          </a>
-          <a class="app-side-link<?= $navOn(['settings.php']) ?>" href="<?= e($settingsHref) ?>">
-            <span class="app-side-ico">☰</span>
-            <span class="app-side-text">Settings</span>
-          </a>
+      <?php if ($showTasks): ?>
+      <div class="app-nav-group wp-menu<?= $taskOpen ? ' is-open' : '' ?>" data-wp-menu>
+        <button type="button" class="app-side-link wp-menu-toggle<?= $taskOpen ? ' is-on' : '' ?>" aria-expanded="<?= $taskOpen ? 'true' : 'false' ?>" data-wp-toggle>
+          <span class="app-side-ico" aria-hidden="true">☑</span>
+          <span class="app-side-text">Tasks</span>
+          <span class="wp-menu-arrow" aria-hidden="true"></span>
+        </button>
+        <div class="wp-submenu"<?= $taskOpen ? '' : ' hidden' ?>>
+          <?php if ($canMyTasks): ?>
+            <a class="wp-submenu-link<?= $myTasksOn ? ' is-on' : '' ?>" href="<?= e($myTodosHref) ?>">My Tasks</a>
+          <?php endif; ?>
+          <?php if ($canOtherManage): ?>
+            <a class="wp-submenu-link<?= $otherTasksOn ? ' is-on' : '' ?>" href="<?= e($otherTodosHref) ?>">Other Tasks</a>
+          <?php endif; ?>
+          <?php if ($canAssigned && !$canOtherManage): ?>
+            <a class="wp-submenu-link<?= $userTasksOn ? ' is-on' : '' ?>" href="<?= e($userTasksHref) ?>">My Assigned Tasks</a>
+          <?php endif; ?>
         </div>
-      </nav>
-
-      <div class="app-sidebar-bottom">
-        <a class="app-side-link app-side-logout" href="<?= e($logoutHref) ?>">
-          <span class="app-side-ico">⇦</span>
-          <span class="app-side-text">Logout</span>
+      </div>
+      <?php elseif ($assignedOnly || ($canAssigned && !$showTasks)): ?>
+      <div class="app-nav-group">
+        <a class="app-side-link<?= $userTasksOn ? ' is-on' : '' ?>" href="<?= e($userTasksHref) ?>">
+          <span class="app-side-ico" aria-hidden="true">☑</span>
+          <span class="app-side-text">My Assigned Tasks</span>
         </a>
-        <div class="app-sidebar-foot">GMUF · Rural Field</div>
       </div>
+      <?php endif; ?>
+    </nav>
 
-    <?php else: ?>
-      <nav class="app-side-nav">
-        <div class="app-nav-group">
-          <div class="app-nav-label">प्रवेश</div>
-          <a class="app-side-link<?= $script === 'login.php' ? ' is-on' : '' ?>" href="<?= e($loginHref) ?>">
-            <span class="app-side-ico">⇢</span>
-            <span class="app-side-text">Login</span>
-          </a>
-          <a class="app-side-link<?= in_array($script, ['location.php', 'index.php'], true) ? ' is-on' : '' ?>" href="<?= e($locationHref) ?>">
-            <span class="app-side-ico">⌖</span>
-            <span class="app-side-text">Location</span>
-          </a>
-        </div>
-      </nav>
-      <div class="app-sidebar-bottom">
-        <div class="app-sidebar-foot">GMUF · Rural Field</div>
-      </div>
-    <?php endif; ?>
+    <div class="app-sidebar-bottom">
+      <div class="app-sidebar-foot">Thank you for creating with<br>GaoMaja</div>
+    </div>
   </aside>
-
-  <div class="app-overlay d-lg-none" id="sidebarOverlay" hidden></div>
 
   <div class="app-main">
     <header class="app-topbar">
-      <button type="button" class="app-menu-btn d-lg-none" id="sidebarOpen" aria-label="Menu">☰</button>
       <div class="app-topbar-title">
         <?php if ($pageTitle !== ''): ?>
           <h1><?= e($pageTitle) ?></h1>
@@ -187,12 +134,13 @@ if (!empty($me)) {
         <?php endif; ?>
       </div>
       <div class="app-topbar-right">
-        <?php require __DIR__ . '/google_translate.php'; ?>
-        <?php if (!empty($me)): ?>
-          <span class="app-topbar-who d-none d-sm-inline"><?= e($me['name'] ?? '') ?> · <?= e($me['role_code'] ?? '') ?></span>
-          <a class="app-topbar-avatar" href="<?= e($profileSelfHref) ?>" title="Profile"><?= e($initial) ?></a>
+        <?php if ($authName !== ''): ?>
+          <span class="gm-auth-name muted">
+            <?= e($authName) ?><?= $roleName !== '' ? ' · ' . e($roleName) : '' ?>
+          </span>
+          <a class="btn secondary" href="<?= e($logoutHref) ?>">Logout</a>
         <?php else: ?>
-          <a class="btn btn-sm" href="<?= e($loginHref) ?>" style="padding:6px 12px">Login</a>
+          <a class="btn secondary" href="<?= e($loginHref) ?>">Login</a>
         <?php endif; ?>
       </div>
     </header>
