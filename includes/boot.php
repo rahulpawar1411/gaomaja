@@ -71,7 +71,7 @@ function app_api_error_message(Throwable $e): string
     if (app_debug_enabled()) {
         return $e->getMessage();
     }
-    return 'Server error — later try करा';
+    return 'Server error. Please try again later.';
 }
 
 function app_render_fatal(Throwable $e): void

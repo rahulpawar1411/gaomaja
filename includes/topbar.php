@@ -1,49 +1,65 @@
 <?php
 /**
- * App shell — menus by Role Master permissions.
+ * App shell — CRM workspace.
  */
-require_once __DIR__ . '/auth.php';
-
 $base = $base ?? '';
 $locationHref = $base . 'location.php';
 $templatesHref = $base . 'templates.php';
 $usersHref = $base . 'users.php';
 $rolesHref = $base . 'roles.php';
-$myTodosHref = $base . 'my_todos.php';
-$otherTodosHref = $base . 'other_todos.php';
-$userTasksHref = $base . 'user_tasks.php';
+$projectsHref = $base . 'projects.php';
 $logoutHref = $base . 'logout.php';
-$loginHref = $base . 'login.php';
 
 $script = basename($_SERVER['SCRIPT_NAME'] ?? '');
 $pageTitle = $pageTitle ?? '';
-
-$authName = auth_display_name();
-$roleName = auth_role_name();
-
-$canLocation = auth_can('location');
-$canUsers = auth_can('users');
-$canRoles = auth_can('roles');
-$canImport = auth_can('import_export');
-$canMyTasks = auth_can('my_tasks');
-$canOtherManage = auth_can('other_tasks_manage');
-$canAssigned = auth_can('other_tasks_assigned');
-
-$showMaster = $canLocation || $canUsers || $canRoles || $canImport;
-$showTasks = $canMyTasks || $canOtherManage;
-$assignedOnly = $canAssigned && !$canOtherManage && !$canMyTasks && !$showMaster;
-
-$masterPages = ['location.php', 'import.php', 'templates.php', 'download_template.php', 'download_export.php', 'users.php', 'roles.php'];
-$masterOpen = $showMaster && in_array($script, $masterPages, true);
 $templatesOn = in_array($script, ['templates.php', 'download_template.php', 'download_export.php', 'import.php'], true);
+$locationOn = $script === 'location.php' || $script === 'index.php';
 $usersOn = $script === 'users.php';
 $rolesOn = $script === 'roles.php';
+$projectsOn = in_array($script, ['projects.php', 'project_view.php', 'tasks.php', 'task_view.php'], true);
 
-$myTaskPages = ['projects.php', 'todos.php', 'my_todos.php', 'todo_view.php'];
-$taskOpen = $showTasks && in_array($script, array_merge($myTaskPages, ['other_todos.php', 'other_todo_view.php']), true);
-$myTasksOn = in_array($script, $myTaskPages, true);
-$otherTasksOn = $script === 'other_todos.php' || ($script === 'other_todo_view.php' && $canOtherManage);
-$userTasksOn = $script === 'user_tasks.php' || ($script === 'other_todo_view.php' && !$canOtherManage && $canAssigned);
+$me = function_exists('auth_user') ? auth_user() : null;
+$isAdmin = function_exists('auth_is_admin') ? auth_is_admin() : false;
+$canProjects = function_exists('auth_can') ? auth_can('projects.read') : $isAdmin;
+$canLocation = function_exists('auth_can') ? auth_can('location.read') : true;
+$canImport = function_exists('auth_can') ? auth_can('import_export.read') : $isAdmin;
+$canRoles = function_exists('auth_can') ? auth_can('roles.read') : $isAdmin;
+$canUsers = function_exists('auth_can') ? auth_can('users.read') : $isAdmin;
+$homeHref = function_exists('auth_home') ? ($base . auth_home()) : $projectsHref;
+$userName = trim((string) ($me['name'] ?? ''));
+$userRole = trim((string) ($me['role'] ?? ''));
+$userMobile = function_exists('format_mobile') ? format_mobile((string) ($me['mobile'] ?? '')) : (string) ($me['mobile'] ?? '');
+$userInitials = function_exists('tm_initials') && $userName !== ''
+    ? tm_initials($userName)
+    : strtoupper(substr($userName !== '' ? $userName : 'U', 0, 1));
+$userStatus = 'active';
+$userCreated = '';
+$userTypeLabel = '—';
+if ($me && function_exists('app_user_get') && function_exists('db')) {
+    try {
+        $profileRow = app_user_get(db(), (int) ($me['id'] ?? 0));
+        if ($profileRow) {
+            $userName = trim((string) ($profileRow['name'] ?? $userName));
+            $userRole = trim((string) ($profileRow['role'] ?? $userRole));
+            $userMobile = function_exists('format_mobile')
+                ? format_mobile((string) ($profileRow['mobile'] ?? ''))
+                : (string) ($profileRow['mobile'] ?? $userMobile);
+            $userStatus = trim((string) ($profileRow['status'] ?? 'active'));
+            $userCreated = trim((string) ($profileRow['created_at'] ?? ''));
+            if (function_exists('app_user_type_label')) {
+                $userTypeLabel = app_user_type_label(db(), (string) ($profileRow['user_type'] ?? ''));
+            }
+            if ($userName !== '' && function_exists('tm_initials')) {
+                $userInitials = tm_initials($userName);
+            }
+        }
+    } catch (Throwable $e) {
+        $userStatus = 'active';
+    }
+}
+$userCreatedLabel = $userCreated !== '' ? substr($userCreated, 0, 10) : '—';
+$userRoleLabel = $userRole !== '' ? ucfirst($userRole) : 'User';
+$userStatusLabel = $userStatus !== '' ? ucfirst($userStatus) : 'Active';
 
 if (function_exists('csrf_token')) {
     $csrfTok = csrf_token();
@@ -51,7 +67,18 @@ if (function_exists('csrf_token')) {
     $csrfTok = '';
 }
 
-$brandHref = auth_home_url();
+$ico = static function (string $name): string {
+    $paths = [
+        'location' => '<path d="M12 21s7-5.4 7-11a7 7 0 1 0-14 0c0 5.6 7 11 7 11z"/><circle cx="12" cy="10" r="2.4"/>',
+        'projects' => '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M8 9h8M8 12.5h8M8 16h5"/>',
+        'import' => '<path d="M12 4v10"/><path d="M8 10l4 4 4-4"/><path d="M5 18h14"/>',
+        'users' => '<circle cx="9" cy="8" r="3"/><path d="M3.5 18c.6-3 2.6-4.5 5.5-4.5S14 15 14.5 18"/><circle cx="17" cy="9" r="2.4"/><path d="M16.2 13.6c1.8.4 3.2 1.6 3.8 3.9"/>',
+        'roles' => '<path d="M12 3.5 4.8 7.2v5.1c0 4.2 2.9 7.3 7.2 8.7 4.3-1.4 7.2-4.5 7.2-8.7V7.2L12 3.5z"/><path d="M9.2 12.1 11.1 14l3.8-4"/>',
+        'logout' => '<path d="M10 6H6.5A1.5 1.5 0 0 0 5 7.5v9A1.5 1.5 0 0 0 6.5 18H10"/><path d="M10 12h9"/><path d="M16 8.5 19.5 12 16 15.5"/>',
+    ];
+    $d = $paths[$name] ?? $paths['projects'];
+    return '<svg class="app-side-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
+};
 ?>
 <meta name="csrf-token" content="<?= e($csrfTok) ?>">
 <script>window.GM_CSRF = <?= json_encode($csrfTok, JSON_UNESCAPED_UNICODE) ?>;</script>
@@ -59,73 +86,129 @@ $brandHref = auth_home_url();
 <div class="app-shell">
   <aside class="app-sidebar" id="appSidebar" aria-label="Main menu">
     <div class="app-sidebar-brand">
-      <a href="<?= e($base . $brandHref) ?>" class="app-brand-link">
+      <a href="<?= e($homeHref) ?>" class="app-brand-link">
         <span class="app-brand-mark" aria-hidden="true">G</span>
-        <span class="app-brand-text">GaoMaja</span>
+        <span class="app-brand-copy">
+          <span class="app-brand-text">GaoMaja</span>
+          <span class="app-brand-sub">CRM workspace</span>
+        </span>
       </a>
     </div>
 
     <nav class="app-side-nav">
-      <?php if ($showMaster): ?>
-      <div class="app-nav-group wp-menu<?= $masterOpen ? ' is-open' : '' ?>" data-wp-menu>
-        <button type="button" class="app-side-link wp-menu-toggle<?= $masterOpen ? ' is-on' : '' ?>" aria-expanded="<?= $masterOpen ? 'true' : 'false' ?>" data-wp-toggle>
-          <span class="app-side-ico" aria-hidden="true">▣</span>
-          <span class="app-side-text">Master</span>
-          <span class="wp-menu-arrow" aria-hidden="true"></span>
-        </button>
-        <div class="wp-submenu"<?= $masterOpen ? '' : ' hidden' ?>>
-          <?php if ($canLocation): ?>
-            <a class="wp-submenu-link<?= $script === 'location.php' ? ' is-on' : '' ?>" href="<?= e($locationHref) ?>">Location</a>
+      <div class="app-nav-group">
+        <p class="app-nav-label">Workspace</p>
+        <?php if ($canProjects): ?>
+        <a class="app-side-link<?= $projectsOn ? ' is-on' : '' ?>" href="<?= e($projectsHref) ?>">
+          <?= $ico('projects') ?>
+          <span class="app-side-text">Projects / Tasks</span>
+        </a>
+        <?php endif; ?>
+        <?php if ($canLocation): ?>
+        <a class="app-side-link<?= $locationOn ? ' is-on' : '' ?>" href="<?= e($locationHref) ?>">
+          <?= $ico('location') ?>
+          <span class="app-side-text">Location</span>
+        </a>
+        <?php endif; ?>
+      </div>
+      <?php if ($canImport || $canRoles || $canUsers): ?>
+        <div class="app-nav-group">
+          <p class="app-nav-label">Admin</p>
+          <?php if ($canImport): ?>
+          <a class="app-side-link<?= $templatesOn ? ' is-on' : '' ?>" href="<?= e($templatesHref) ?>">
+            <?= $ico('import') ?>
+            <span class="app-side-text">Import / Export</span>
+          </a>
           <?php endif; ?>
           <?php if ($canRoles): ?>
-            <a class="wp-submenu-link<?= $rolesOn ? ' is-on' : '' ?>" href="<?= e($rolesHref) ?>">Role Master</a>
+          <a class="app-side-link<?= $rolesOn ? ' is-on' : '' ?>" href="<?= e($rolesHref) ?>">
+            <?= $ico('roles') ?>
+            <span class="app-side-text">Role Master</span>
+          </a>
           <?php endif; ?>
           <?php if ($canUsers): ?>
-            <a class="wp-submenu-link<?= $usersOn ? ' is-on' : '' ?>" href="<?= e($usersHref) ?>">Users</a>
-          <?php endif; ?>
-          <?php if ($canImport): ?>
-            <a class="wp-submenu-link<?= $templatesOn ? ' is-on' : '' ?>" href="<?= e($templatesHref) ?>">Import / Export</a>
-          <?php endif; ?>
-        </div>
-      </div>
-      <?php endif; ?>
-
-      <?php if ($showTasks): ?>
-      <div class="app-nav-group wp-menu<?= $taskOpen ? ' is-open' : '' ?>" data-wp-menu>
-        <button type="button" class="app-side-link wp-menu-toggle<?= $taskOpen ? ' is-on' : '' ?>" aria-expanded="<?= $taskOpen ? 'true' : 'false' ?>" data-wp-toggle>
-          <span class="app-side-ico" aria-hidden="true">☑</span>
-          <span class="app-side-text">Tasks</span>
-          <span class="wp-menu-arrow" aria-hidden="true"></span>
-        </button>
-        <div class="wp-submenu"<?= $taskOpen ? '' : ' hidden' ?>>
-          <?php if ($canMyTasks): ?>
-            <a class="wp-submenu-link<?= $myTasksOn ? ' is-on' : '' ?>" href="<?= e($myTodosHref) ?>">My Tasks</a>
-          <?php endif; ?>
-          <?php if ($canOtherManage): ?>
-            <a class="wp-submenu-link<?= $otherTasksOn ? ' is-on' : '' ?>" href="<?= e($otherTodosHref) ?>">Other Tasks</a>
-          <?php endif; ?>
-          <?php if ($canAssigned && !$canOtherManage): ?>
-            <a class="wp-submenu-link<?= $userTasksOn ? ' is-on' : '' ?>" href="<?= e($userTasksHref) ?>">My Assigned Tasks</a>
+          <a class="app-side-link<?= $usersOn ? ' is-on' : '' ?>" href="<?= e($usersHref) ?>">
+            <?= $ico('users') ?>
+            <span class="app-side-text">Users</span>
+          </a>
           <?php endif; ?>
         </div>
-      </div>
-      <?php elseif ($assignedOnly || ($canAssigned && !$showTasks)): ?>
-      <div class="app-nav-group">
-        <a class="app-side-link<?= $userTasksOn ? ' is-on' : '' ?>" href="<?= e($userTasksHref) ?>">
-          <span class="app-side-ico" aria-hidden="true">☑</span>
-          <span class="app-side-text">My Assigned Tasks</span>
-        </a>
-      </div>
       <?php endif; ?>
     </nav>
 
     <div class="app-sidebar-bottom">
-      <div class="app-sidebar-foot">Thank you for creating with<br>GaoMaja</div>
+      <?php if ($me): ?>
+        <button type="button" class="app-sidebar-user" id="appProfileOpen" aria-haspopup="dialog" aria-controls="appProfilePanel" aria-expanded="false">
+          <span class="app-avatar" aria-hidden="true"><?= e($userInitials) ?></span>
+          <div>
+            <strong><?= e($userName) ?></strong>
+            <span><?= e($userRoleLabel) ?> · Profile</span>
+          </div>
+        </button>
+      <?php endif; ?>
+      <a class="app-side-link app-side-logout" href="<?= e($logoutHref) ?>">
+        <?= $ico('logout') ?>
+        <span class="app-side-text">Logout</span>
+      </a>
     </div>
   </aside>
 
+  <div class="app-overlay" id="appOverlay" hidden></div>
+
+  <?php if ($me): ?>
+  <div class="tm-modal app-profile" id="appProfilePanel" hidden>
+    <div class="tm-modal-card app-profile-card" role="dialog" aria-modal="true" aria-labelledby="appProfileTitle">
+      <div class="tm-panel-head">
+        <h3 id="appProfileTitle">Profile</h3>
+        <button type="button" class="btn secondary" id="appProfileClose">Close</button>
+      </div>
+      <div class="app-profile-body">
+        <div class="app-profile-hero">
+          <span class="app-profile-avatar" aria-hidden="true"><?= e($userInitials) ?></span>
+          <div>
+            <strong><?= e($userName) ?></strong>
+            <span><?= e($userRoleLabel) ?></span>
+          </div>
+        </div>
+        <dl class="app-profile-details">
+          <div>
+            <dt>Name</dt>
+            <dd><?= e($userName) ?></dd>
+          </div>
+          <div>
+            <dt>Mobile</dt>
+            <dd><?= e($userMobile) ?></dd>
+          </div>
+          <div>
+            <dt>User type</dt>
+            <dd><?= e($userTypeLabel) ?></dd>
+          </div>
+          <div>
+            <dt>Role</dt>
+            <dd><?= e($userRoleLabel) ?></dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd><?= e($userStatusLabel) ?></dd>
+          </div>
+          <div>
+            <dt>Member since</dt>
+            <dd><?= e($userCreatedLabel) ?></dd>
+          </div>
+        </dl>
+        <div class="tm-form-actions app-profile-actions">
+          <a class="btn secondary" href="<?= e($logoutHref) ?>">Logout</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <?php endif; ?>
+
   <div class="app-main">
     <header class="app-topbar">
+      <button type="button" class="app-menu-btn" id="appMenuBtn" aria-label="Menu" aria-controls="appSidebar" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
       <div class="app-topbar-title">
         <?php if ($pageTitle !== ''): ?>
           <h1><?= e($pageTitle) ?></h1>
@@ -133,15 +216,16 @@ $brandHref = auth_home_url();
           <h1>GaoMaja</h1>
         <?php endif; ?>
       </div>
-      <div class="app-topbar-right">
-        <?php if ($authName !== ''): ?>
-          <span class="gm-auth-name muted">
-            <?= e($authName) ?><?= $roleName !== '' ? ' · ' . e($roleName) : '' ?>
-          </span>
-          <a class="btn secondary" href="<?= e($logoutHref) ?>">Logout</a>
-        <?php else: ?>
-          <a class="btn secondary" href="<?= e($loginHref) ?>">Login</a>
-        <?php endif; ?>
-      </div>
+      <?php if ($me): ?>
+        <div class="app-topbar-right">
+          <button type="button" class="app-topbar-who" id="appProfileOpenTop" aria-haspopup="dialog" aria-controls="appProfilePanel" aria-expanded="false">
+            <span class="app-topbar-avatar" aria-hidden="true"><?= e($userInitials) ?></span>
+            <span>
+              <strong><?= e($userName) ?></strong>
+              <small><?= e($userRoleLabel) ?></small>
+            </span>
+          </button>
+        </div>
+      <?php endif; ?>
     </header>
     <div class="app-content">

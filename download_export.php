@@ -4,7 +4,7 @@
  */
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/auth.php';
-auth_require_perm('import_export');
+auth_require_access('import_export.read');
 
 $cfg = levels();
 $level = $_GET['level'] ?? '';

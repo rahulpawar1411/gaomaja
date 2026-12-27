@@ -1,347 +1,244 @@
 <?php
-/**
- * Users — role + special access by user name.
- */
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/csrf.php';
 require_once __DIR__ . '/includes/auth.php';
-require_once __DIR__ . '/includes/roles.php';
-require_once __DIR__ . '/includes/todos.php';
+require_once __DIR__ . '/includes/tasks.php';
+require_once __DIR__ . '/includes/pager.php';
 
-auth_require_perm('users');
+auth_require_access('users.read');
 
-$pdo = db();
-ensure_todo_schema($pdo);
-ensure_role_schema($pdo);
-
+$pdo = auth_boot();
+$canCreate = auth_can('users.create');
+$canUpdate = auth_can('users.update');
+$canDelete = auth_can('users.delete');
 $flash = '';
 $flashErr = '';
-$roles = roles_list($pdo, true);
-$permDefs = role_permission_defs();
-
-// Special access: select by user id (from GET or POST)
-$specialUserId = (int) ($_GET['user'] ?? $_POST['special_user_id'] ?? 0);
-if (isset($_GET['access']) && (int) $_GET['access'] > 1) {
-    $specialUserId = (int) $_GET['access'];
+$editId = $canUpdate ? (int) ($_GET['edit'] ?? 0) : 0;
+$edit = $editId > 0 ? app_user_get($pdo, $editId) : null;
+if ($edit && ($edit['role'] ?? '') === 'admin' && (int) $edit['id'] !== (int) (auth_user()['id'] ?? 0)) {
+    $edit = null;
+    $editId = 0;
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_require();
     $action = (string) ($_POST['action'] ?? '');
 
-    if ($action === 'create_user') {
-        $extra = [];
-        foreach (role_permission_keys() as $k) {
-            $extra[$k] = !empty($_POST['extra'][$k]);
-        }
-        $res = task_user_create(
+    if ($action === 'create_user' && !$canCreate) {
+        $flashErr = 'You do not have permission to add a user.';
+    } elseif ($action === 'create_user') {
+        $res = app_user_create(
             $pdo,
             (string) ($_POST['name'] ?? ''),
             (string) ($_POST['mobile'] ?? ''),
             (string) ($_POST['password'] ?? ''),
-            (int) ($_POST['role_id'] ?? 0),
-            $extra
+            (string) ($_POST['user_type'] ?? '')
         );
         if (!empty($res['ok'])) {
-            header('Location: users.php?saved=1');
+            header('Location: users.php?saved=1&page=1');
             exit;
         }
-        $flashErr = $res['error'] ?? 'Could not save user';
+        $flashErr = $res['error'] ?? 'Unable to save the user.';
     }
 
-    if ($action === 'set_password') {
+    if ($action === 'update_user' && !$canUpdate) {
+        $flashErr = 'You do not have permission to update a user.';
+    } elseif ($action === 'update_user') {
         $id = (int) ($_POST['id'] ?? 0);
-        $res = task_user_set_password($pdo, $id, (string) ($_POST['password'] ?? ''));
+        $res = app_user_update(
+            $pdo,
+            $id,
+            (string) ($_POST['name'] ?? ''),
+            (string) ($_POST['mobile'] ?? ''),
+            (string) ($_POST['password'] ?? ''),
+            (string) ($_POST['status'] ?? 'active'),
+            (string) ($_POST['user_type'] ?? '')
+        );
         if (!empty($res['ok'])) {
-            header('Location: users.php?pwd=1');
+            $page = max(1, (int) ($_POST['page'] ?? 1));
+            header('Location: users.php?updated=1&page=' . $page);
             exit;
         }
-        $flashErr = $res['error'] ?? 'Could not set password';
+        $flashErr = $res['error'] ?? 'Unable to update the user.';
+        $edit = app_user_get($pdo, $id);
+        $editId = $id;
     }
 
-    if ($action === 'set_role') {
-        $id = (int) ($_POST['id'] ?? 0);
-        $res = task_user_set_role($pdo, $id, (int) ($_POST['role_id'] ?? 0));
+    if ($action === 'archive_user' && !$canDelete) {
+        $flashErr = 'You do not have permission to archive a user.';
+    } elseif ($action === 'archive_user') {
+        $res = app_user_archive($pdo, (int) ($_POST['id'] ?? 0));
         if (!empty($res['ok'])) {
-            header('Location: users.php?role=1');
+            $page = max(1, (int) ($_POST['page'] ?? 1));
+            header('Location: users.php?archived=1&page=' . $page);
             exit;
         }
-        $flashErr = $res['error'] ?? 'Could not change role';
-    }
-
-    if ($action === 'load_special') {
-        $id = (int) ($_POST['special_user_id'] ?? 0);
-        header('Location: users.php?user=' . $id . '#special-access');
-        exit;
-    }
-
-    if ($action === 'set_special') {
-        $id = (int) ($_POST['special_user_id'] ?? 0);
-        $extra = [];
-        foreach (role_permission_keys() as $k) {
-            $extra[$k] = !empty($_POST['extra'][$k]);
-        }
-        $row = $id > 0 ? task_user_get($pdo, $id) : null;
-        $slug = '';
-        if ($row && !empty($row['role_id'])) {
-            $r = role_get($pdo, (int) $row['role_id']);
-            $slug = (string) ($r['slug'] ?? '');
-        }
-        if ($slug === 'admin' || ($row['role'] ?? '') === 'admin') {
-            $flashErr = 'Admin ke liye special access change nahi hota';
-            $specialUserId = $id;
-        } else {
-            $res = task_user_set_extra_permissions($pdo, $id, $extra);
-            if (!empty($res['ok'])) {
-                header('Location: users.php?user=' . $id . '&ok=1#special-access');
-                exit;
-            }
-            $flashErr = $res['error'] ?? 'Could not save special access';
-            $specialUserId = $id;
-        }
-    }
-
-    if ($action === 'archive_user') {
-        $id = (int) ($_POST['id'] ?? 0);
-        $row = $id > 0 ? task_user_get($pdo, $id) : null;
-        $slug = '';
-        if ($row && !empty($row['role_id'])) {
-            $r = role_get($pdo, (int) $row['role_id']);
-            $slug = (string) ($r['slug'] ?? '');
-        }
-        if ($slug === 'admin' || ($row['role'] ?? '') === 'admin') {
-            $flashErr = 'Admin user archive nahi ho sakta';
-        } elseif ($id > 0) {
-            task_user_archive($pdo, $id);
-            header('Location: users.php?archived=1');
-            exit;
-        }
+        $flashErr = $res['error'] ?? 'Unable to archive the user.';
     }
 }
 
 if (isset($_GET['saved'])) {
     $flash = 'User added.';
 }
-if (isset($_GET['pwd'])) {
-    $flash = 'Password updated.';
-}
-if (isset($_GET['role'])) {
-    $flash = 'Role updated.';
-}
-if (isset($_GET['ok'])) {
-    $flash = 'Special access saved. User ko dubara login karna hoga.';
+if (isset($_GET['updated'])) {
+    $flash = 'User updated.';
 }
 if (isset($_GET['archived'])) {
     $flash = 'User archived.';
 }
 
-$users = task_users_list($pdo, true, false);
-$defaultRole = role_get_by_slug($pdo, 'user');
-$defaultRoleId = $defaultRole ? (int) $defaultRole['id'] : 0;
-
-$specialUser = $specialUserId > 0 ? task_user_get($pdo, $specialUserId) : null;
-$specialUsers = array_values(array_filter($users, static function ($u) {
-    $slug = (string) ($u['role_slug'] ?? '');
-    return $slug !== 'admin' && ($u['role'] ?? '') !== 'admin';
-}));
+$userTotal = app_users_count($pdo);
+$pager = pager_state($userTotal, pager_request_page());
+$users = app_users_list($pdo, $pager['per_page'], $pager['offset']);
+$formName = (string) ($edit['name'] ?? $_POST['name'] ?? '');
+$formMobile = (string) ($edit['mobile'] ?? $_POST['mobile'] ?? '');
+$formStatus = (string) ($edit['status'] ?? $_POST['status'] ?? 'active');
+$formType = (string) ($edit['user_type'] ?? $_POST['user_type'] ?? '');
+$userTypes = app_user_types($pdo);
+$isEdit = $edit !== null;
+$formOpen = $isEdit || ($flashErr !== '' && in_array((string) ($_POST['action'] ?? ''), ['create_user', 'update_user'], true));
+$listQuery = [];
 ?>
 <!DOCTYPE html>
-<html lang="mr">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Users — GaoMaja</title>
   <?php $assetBase = ''; require __DIR__ . '/includes/assets.php'; ?>
 </head>
-<body>
+<body class="page-users">
   <?php $pageTitle = 'Users'; require __DIR__ . '/includes/topbar.php'; ?>
-  <main class="wrap wrap-wide">
-    <header class="gm-page-head">
-      <div class="gm-page-head-main">
-        <p class="gm-page-kicker">Master</p>
-        <h1 class="gm-page-title">Users</h1>
+  <main class="wrap tm-page">
+    <header class="tm-hero">
+      <div>
+        <p class="tm-kicker">Team</p>
+        <h2>Users</h2>
+        <p><?= $canCreate ? 'Review the user list below. Use New user to add a person with a mobile number, user type, and password.' : 'Review the user list below.' ?></p>
       </div>
-      <div class="gm-page-head-actions">
-        <a class="btn secondary" href="roles.php">Role Master</a>
-        <a class="btn secondary" href="other_todos.php">Other Tasks</a>
+      <?php if ($canCreate): ?>
+      <div class="tm-hero-side">
+        <button type="button" class="btn" id="user_form_open">New user</button>
       </div>
+      <?php endif; ?>
     </header>
 
     <?php if ($flash): ?><div class="alert ok"><p><?= e($flash) ?></p></div><?php endif; ?>
     <?php if ($flashErr): ?><div class="alert err"><p><?= e($flashErr) ?></p></div><?php endif; ?>
 
-    <section class="ux-panel" id="special-access">
-      <div class="ux-panel-head">
-        <h2>Special access</h2>
-        <span class="muted">Kisi ek user ko role se zyada access</span>
+    <section class="tm-panel">
+      <div class="tm-panel-head">
+        <h3>User list</h3>
+        <span><?= $userTotal === 1 ? '1 user' : $userTotal . ' users' ?></span>
       </div>
-      <div style="padding:16px">
-        <form method="get" class="gm-task-form" style="padding:0;border:0;box-shadow:none;background:transparent;margin-bottom:14px">
-          <div class="field" style="margin:0;max-width:420px">
-            <label for="user">User name *</label>
-            <select id="user" name="user" required onchange="this.form.submit()">
-              <option value="">— Select user name —</option>
-              <?php foreach ($specialUsers as $u): ?>
-                <option value="<?= (int) $u['id'] ?>"<?= $specialUserId === (int) $u['id'] ? ' selected' : '' ?>>
-                  <?= e($u['name']) ?>
-                  <?php if (!empty($u['role_label'])): ?> (<?= e($u['role_label']) ?>)<?php endif; ?>
-                </option>
-              <?php endforeach; ?>
-            </select>
-          </div>
-        </form>
-
-        <?php if ($specialUser): ?>
-          <form method="post">
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="set_special">
-            <input type="hidden" name="special_user_id" value="<?= (int) $specialUser['id'] ?>">
-            <p style="margin:0 0 10px">
-              <strong><?= e((string) $specialUser['name']) ?></strong>
-              <span class="muted">— checkboxes se special access do (role ke upar)</span>
-            </p>
-            <?= role_permissions_checkboxes('extra', role_normalize_permissions($specialUser['extra_permissions'] ?? [])) ?>
-            <div class="gm-task-form-actions" style="margin-top:12px">
-              <button class="btn" type="submit">Save special access</button>
-            </div>
-          </form>
-        <?php elseif (!$specialUsers): ?>
-          <p class="muted" style="margin:0">Pehle neeche user add karo, phir yahan name select karke special access do.</p>
-        <?php else: ?>
-          <p class="muted" style="margin:0">Upar se user name select karo.</p>
-        <?php endif; ?>
-      </div>
-    </section>
-
-    <section class="ux-panel">
-      <div class="ux-panel-head">
-        <h2>Add user</h2>
-      </div>
-      <div style="padding:16px">
-        <form method="post" class="cascade gm-task-form" style="padding:0;border:0;box-shadow:none;background:transparent">
-          <?= csrf_field() ?>
-          <input type="hidden" name="action" value="create_user">
-          <div class="gm-task-form-grid">
-            <div class="field gm-task-form-title">
-              <label for="name">User name *</label>
-              <input type="text" id="name" name="name" required maxlength="191" placeholder="e.g. Ramesh">
-            </div>
-            <div class="field">
-              <label for="mobile">Mobile * (login)</label>
-              <?= mobile_input('mobile', 'mobile', null, ['required' => true]) ?>
-            </div>
-            <div class="field">
-              <label for="password">Password *</label>
-              <input type="text" id="password" name="password" required minlength="4" maxlength="72" placeholder="Login password">
-            </div>
-            <div class="field">
-              <label for="role_id">Role *</label>
-              <select id="role_id" name="role_id" required>
-                <?php foreach ($roles as $r): ?>
-                  <option value="<?= (int) $r['id'] ?>"<?= $defaultRoleId === (int) $r['id'] ? ' selected' : '' ?>>
-                    <?= e($r['name']) ?>
-                  </option>
-                <?php endforeach; ?>
-              </select>
-            </div>
-          </div>
-          <div class="gm-task-form-actions">
-            <button class="btn" type="submit">Add user</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <section class="ux-panel">
-      <div class="ux-panel-head">
-        <h2>Active users</h2>
-        <span class="muted"><?= count($users) ?> user<?= count($users) === 1 ? '' : 's' ?></span>
-      </div>
-      <div style="padding:16px">
-        <?php if (!$users): ?>
-          <p class="muted" style="margin:0">Abhi koi user nahi.</p>
-        <?php else: ?>
-          <div class="table-scroll">
-            <table class="table" style="margin:0;border:0;box-shadow:none">
-              <thead>
-                <tr>
-                  <th>User name</th>
-                  <th>Mobile</th>
-                  <th>Role</th>
-                  <th>Special access</th>
-                  <th>Set password</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                <?php foreach ($users as $u): ?>
-                  <?php
-                    $slug = (string) ($u['role_slug'] ?? '');
-                    $isAdminUser = $slug === 'admin' || ($u['role'] ?? '') === 'admin';
-                    $rid = (int) ($u['role_id'] ?? 0);
-                    $extra = role_normalize_permissions($u['extra_permissions'] ?? []);
-                    $extraOn = [];
-                    foreach ($extra as $k => $v) {
-                        if ($v) {
-                            $extraOn[] = $permDefs[$k] ?? $k;
-                        }
-                    }
-                  ?>
-                  <tr>
-                    <td><strong><?= e($u['name']) ?></strong></td>
-                    <td class="muted"><?= e(format_mobile($u['mobile'] ?? null)) ?></td>
-                    <td>
-                      <form method="post" style="margin:0">
-                        <?= csrf_field() ?>
-                        <input type="hidden" name="action" value="set_role">
-                        <input type="hidden" name="id" value="<?= (int) $u['id'] ?>">
-                        <select name="role_id" onchange="this.form.submit()" <?= $isAdminUser ? 'disabled' : '' ?>>
-                          <?php foreach ($roles as $r): ?>
-                            <option value="<?= (int) $r['id'] ?>"<?= $rid === (int) $r['id'] ? ' selected' : '' ?>>
-                              <?= e($r['name']) ?>
-                            </option>
-                          <?php endforeach; ?>
-                        </select>
-                      </form>
-                    </td>
-                    <td style="max-width:240px">
-                      <div class="muted" style="font-size:12px;margin-bottom:6px">
-                        <?= $extraOn ? e(implode(', ', $extraOn)) : '—' ?>
-                      </div>
-                      <?php if (!$isAdminUser): ?>
-                        <a class="btn secondary" href="users.php?user=<?= (int) $u['id'] ?>#special-access">Special access</a>
+      <?php if (!$users): ?>
+        <div class="tm-empty"><strong>No users yet</strong><p>Use New user in the top right to create the first user.</p></div>
+      <?php else: ?>
+        <div class="tm-user-list-wrap">
+          <table class="tm-user-list">
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Mobile</th>
+                <th>User type</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php foreach ($users as $u): ?>
+                <tr class="<?= ($u['status'] ?? '') === 'archived' ? 'is-archived' : '' ?>">
+                  <td data-label="User">
+                    <div class="tm-user-cell">
+                      <span class="tm-avatar"><?= e(tm_initials((string) $u['name'])) ?></span>
+                      <strong><?= e((string) $u['name']) ?></strong>
+                    </div>
+                  </td>
+                  <td data-label="Mobile"><?= e(format_mobile((string) $u['mobile'])) ?></td>
+                  <td data-label="User type"><?= e(app_user_type_label($pdo, (string) ($u['user_type'] ?? ''))) ?></td>
+                  <td data-label="Role"><span class="tm-pill"><?= e(ucfirst((string) $u['role'])) ?></span></td>
+                  <td data-label="Status">
+                    <span class="tm-pill <?= ($u['status'] ?? '') === 'active' ? 'tm-pill-completed' : 'tm-pill-open' ?>"><?= e(ucfirst((string) $u['status'])) ?></span>
+                  </td>
+                  <td data-label="Action">
+                    <div class="tm-card-actions">
+                      <?php if ($canUpdate): ?>
+                      <a class="btn secondary" href="users.php?edit=<?= (int) $u['id'] ?>&page=<?= (int) $pager['page'] ?>">Update</a>
                       <?php endif; ?>
-                    </td>
-                    <td>
-                      <form method="post" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                        <?= csrf_field() ?>
-                        <input type="hidden" name="action" value="set_password">
-                        <input type="hidden" name="id" value="<?= (int) $u['id'] ?>">
-                        <input type="password" name="password" required minlength="4" maxlength="72" placeholder="New password" style="max-width:140px">
-                        <button class="btn secondary" type="submit">Save</button>
-                      </form>
-                    </td>
-                    <td>
-                      <?php if (!$isAdminUser): ?>
-                        <form method="post" style="display:inline" onsubmit="return confirm('Archive this user?');">
+                      <?php if ($canDelete && ($u['role'] ?? '') !== 'admin' && ($u['status'] ?? '') === 'active'): ?>
+                        <form method="post" onsubmit="return confirm('Archive this user?');">
                           <?= csrf_field() ?>
                           <input type="hidden" name="action" value="archive_user">
                           <input type="hidden" name="id" value="<?= (int) $u['id'] ?>">
+                          <input type="hidden" name="page" value="<?= (int) $pager['page'] ?>">
                           <button class="btn secondary" type="submit">Archive</button>
                         </form>
-                      <?php else: ?>
-                        <span class="muted">—</span>
                       <?php endif; ?>
-                    </td>
-                  </tr>
-                <?php endforeach; ?>
-              </tbody>
-            </table>
-          </div>
-        <?php endif; ?>
-      </div>
+                    </div>
+                  </td>
+                </tr>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+        <?php pager_render($pager, 'users.php', $listQuery, 'user'); ?>
+      <?php endif; ?>
     </section>
   </main>
+
+  <?php if ($canCreate || $canUpdate): ?>
+  <div class="tm-modal" id="user-form"<?= $formOpen ? '' : ' hidden' ?>>
+    <div class="tm-modal-card" role="dialog" aria-modal="true" aria-labelledby="user_form_title">
+      <div class="tm-panel-head">
+        <h3 id="user_form_title"><?= $isEdit ? 'Update user' : 'New user' ?></h3>
+        <button type="button" class="btn secondary" id="user_form_close">Close</button>
+      </div>
+      <form method="post" class="tm-form users-form" id="users_form">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" id="user_action" value="<?= $isEdit ? 'update_user' : 'create_user' ?>">
+        <input type="hidden" name="id" id="user_id" value="<?= $isEdit ? (int) $edit['id'] : 0 ?>">
+        <input type="hidden" name="page" value="<?= (int) $pager['page'] ?>">
+        <div class="users-form-stack">
+          <label>Name *
+            <input type="text" id="user_name" name="name" required maxlength="191" value="<?= e($formName) ?>" placeholder="Full name">
+          </label>
+          <label>Mobile *
+            <?= mobile_input('user_mobile', 'mobile', $formMobile, ['required' => true, 'placeholder' => '10-digit mobile']) ?>
+          </label>
+          <label>User type<?= ($isEdit && ($edit['role'] ?? '') === 'admin') ? '' : ' *' ?>
+            <select id="user_type" name="user_type"<?= ($isEdit && ($edit['role'] ?? '') === 'admin') ? '' : ' required' ?>>
+              <option value="">Select user type</option>
+              <?php foreach ($userTypes as $typeKey => $typeLabel): ?>
+                <option value="<?= e($typeKey) ?>"<?= $formType === $typeKey ? ' selected' : '' ?>><?= e($typeLabel) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </label>
+          <label><?= $isEdit ? 'New password' : 'Password *' ?>
+            <input type="password" id="user_password" name="password" <?= $isEdit ? '' : 'required' ?> minlength="4" autocomplete="new-password" placeholder="<?= $isEdit ? 'Leave blank to keep the current password' : 'At least 4 characters' ?>">
+          </label>
+          <?php if ($isEdit && ($edit['role'] ?? '') !== 'admin'): ?>
+            <label>Status
+              <select id="user_status" name="status">
+                <option value="active"<?= $formStatus === 'active' ? ' selected' : '' ?>>Active</option>
+                <option value="archived"<?= $formStatus === 'archived' ? ' selected' : '' ?>>Archived</option>
+              </select>
+            </label>
+          <?php endif; ?>
+        </div>
+        <div class="tm-form-actions">
+          <button class="btn<?= $isEdit ? ' orange' : '' ?>" type="submit" id="user_submit"><?= $isEdit ? 'Update user' : 'Add user' ?></button>
+          <?php if ($isEdit): ?>
+            <a class="btn secondary" href="users.php?page=<?= (int) $pager['page'] ?>">Cancel</a>
+          <?php else: ?>
+            <button type="button" class="btn secondary" id="user_form_cancel">Cancel</button>
+          <?php endif; ?>
+        </div>
+      </form>
+    </div>
+  </div>
+  <?php endif; ?>
+  <script src="assets/users.js?v=1"></script>
   <?php require __DIR__ . '/includes/app_end.php'; ?>
 </body>
 </html>

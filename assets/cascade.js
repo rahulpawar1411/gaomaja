@@ -16,21 +16,6 @@
     'village',
   ];
 
-  // Immediate previous level(s) that MUST be selected before this loads
-  // (empty-unavailable previous can be skipped for optional rural levels)
-  const immediateParent = {
-    loksabha: 'region',
-    district: 'loksabha',
-    vidhansabha: 'district',
-    taluka: 'vidhansabha',
-    panchayat_samiti: 'taluka',
-    zp_circle: 'taluka', // also uses PS if selected
-    gram_panchayat: 'zp_circle',
-    village: 'gram_panchayat',
-  };
-
-  // Urban areas (Mumbai etc.) often have no PS / ZP circle / GP in master.
-  // Skip empty ones and continue to next (village can still load from taluka).
   const optionalEmptySkip = {
     panchayat_samiti: true,
     zp_circle: true,
@@ -40,17 +25,19 @@
   const labels = {
     region: 'रिजन',
     loksabha: 'लोकसभा',
-    district: 'जिला',
+    district: 'जिल्हा',
     vidhansabha: 'विधानसभा',
     taluka: 'तालुका',
-    panchayat_samiti: 'पंचायत_समिति',
-    zp_circle: 'सर्कल',
-    gram_panchayat: 'ग्रामपंचायत',
-    village: 'गाँव',
+    panchayat_samiti: 'पंचायत समिती',
+    zp_circle: 'ZP सर्कल',
+    gram_panchayat: 'ग्राम पंचायत',
+    village: 'गाव',
   };
 
   const apiBase = document.body.dataset.api || 'api/children.php';
+  const preselect = Object.assign({}, window.GM_CASCADE_PRESELECT || {});
   let reqSeq = 0;
+  let restoring = false;
 
   function el(id) {
     return document.getElementById(id);
@@ -65,55 +52,75 @@
     return out;
   }
 
+  function emitChange() {
+    document.dispatchEvent(new CustomEvent('gaomaja:cascade', { detail: selected() }));
+  }
+
   function clearFrom(startIndex) {
     for (let i = startIndex; i < order.length; i++) {
       const s = el('sel_' + order[i]);
       if (!s) continue;
-      s.innerHTML = '<option value="">-- निवडा --</option>';
+      s.innerHTML = '<option value="">-- Select --</option>';
       s.disabled = true;
       s.classList.remove('is-loading', 'is-empty');
+      const wrap = s.closest('.loc-field');
+      if (wrap) wrap.classList.remove('is-fetching');
     }
   }
 
   function fillSelect(level, items, emptyMsg) {
     const s = el('sel_' + level);
-    if (!s) return false;
+    if (!s) return Promise.resolve(false);
+    const wrap = fieldWrap(level);
     s.classList.remove('is-loading');
-    s.innerHTML = '';
-    const ph = document.createElement('option');
-    ph.value = '';
+    if (wrap) wrap.classList.remove('is-fetching');
     if (!items || items.length === 0) {
-      ph.textContent = emptyMsg || '-- उपलब्ध नाही (master मध्ये नाही) --';
+      s.innerHTML = '';
+      const ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = emptyMsg || '-- Not available in master --';
       s.appendChild(ph);
       s.disabled = true;
       s.classList.add('is-empty');
-      return false;
+      return Promise.resolve(false);
     }
-    ph.textContent = '-- निवडा · ' + items.length + ' नोंदी --';
-    s.appendChild(ph);
-    items.forEach(function (item) {
-      const opt = document.createElement('option');
-      opt.value = item.value;
-      opt.textContent = item.label || item.value;
-      s.appendChild(opt);
+    const placeholder = '-- Select · ' + items.length + ' records --';
+    const filled = window.GMLazy && typeof window.GMLazy.fillSelect === 'function'
+      ? window.GMLazy.fillSelect(s, items, placeholder)
+      : Promise.resolve().then(function () {
+          s.innerHTML = '';
+          const ph = document.createElement('option');
+          ph.value = '';
+          ph.textContent = placeholder;
+          s.appendChild(ph);
+          items.forEach(function (item) {
+            const opt = document.createElement('option');
+            opt.value = item.value;
+            opt.textContent = item.label || item.value;
+            s.appendChild(opt);
+          });
+          return true;
+        });
+    return filled.then(function () {
+      s.disabled = false;
+      s.classList.remove('is-empty');
+      return true;
     });
-    s.disabled = false;
-    s.classList.remove('is-empty');
-    return true;
   }
 
   function setLoading(level) {
     const s = el('sel_' + level);
     if (!s) return;
+    const wrap = fieldWrap(level);
     s.disabled = true;
     s.classList.add('is-loading');
-    s.innerHTML = '<option value="">लोड होत आहे...</option>';
+    if (wrap) wrap.classList.add('is-fetching');
+    s.innerHTML = '<option value="">Loading...</option>';
   }
 
   function queryFor(level) {
     const f = selected();
     const params = new URLSearchParams({ level: level });
-    // Always send FULL previous chain so API filters correctly
     order.forEach(function (k) {
       if (f[k]) params.set(k, f[k]);
     });
@@ -121,15 +128,27 @@
   }
 
   async function fetchLevel(level, seq) {
-    const res = await fetch(queryFor(level), { headers: { Accept: 'application/json' } });
-    if (seq !== reqSeq) return null;
-    const data = await res.json();
+    const request = window.GMLazy && typeof window.GMLazy.fetchJson === 'function'
+      ? window.GMLazy.fetchJson(queryFor(level))
+      : fetch(queryFor(level), { headers: { Accept: 'application/json' } }).then(function (res) { return res.json(); });
+    const data = await request;
     if (seq !== reqSeq) return null;
     if (!data.ok) {
       console.error(level, data.error || 'load failed');
       return [];
     }
     return data.items || [];
+  }
+
+  async function applyPreselect(level) {
+    const want = preselect[level] || '';
+    if (!want) return false;
+    const s = el('sel_' + level);
+    if (!s || s.disabled) return false;
+    s.value = want;
+    if (s.value !== want) return false;
+    preselect[level] = '';
+    return true;
   }
 
   /**
@@ -149,47 +168,82 @@
       if (seq !== reqSeq) return;
       const level = order[i];
 
-      // Special: ग्रामपंचायत can load after सर्कल OR after तालुका if circle empty
-      // village can load after GP OR after circle/taluka if GP empty
       setLoading(level);
       const items = await fetchLevel(level, seq);
       if (items === null) return;
 
-      const hasData = fillSelect(level, items);
+      const hasData = await fillSelect(level, items);
       updateResult();
 
       if (hasData) {
-        // Wait for user to pick this level before going further
+        if (restoring && (await applyPreselect(level))) {
+          await loadNextAfter(i);
+        }
         return;
       }
 
-      // No data — skip only if optional, else stop chain
       if (optionalEmptySkip[level]) {
         i += 1;
         continue;
       }
 
-      // Non-optional empty: stop (user sees उपलब्ध नाही)
       return;
     }
   }
 
+  function fieldWrap(level) {
+    const s = el('sel_' + level);
+    return s ? s.closest('.loc-field') : null;
+  }
+
+  function refreshFieldStates() {
+    let selectedCount = 0;
+    let currentSet = false;
+    order.forEach(function (level) {
+      const s = el('sel_' + level);
+      const wrap = fieldWrap(level);
+      if (!s || !wrap) return;
+      wrap.classList.remove('is-current', 'is-done', 'is-wait', 'is-empty-level');
+      if (s.value) {
+        wrap.classList.add('is-done');
+        selectedCount += 1;
+        return;
+      }
+      if (s.classList.contains('is-empty')) {
+        wrap.classList.add('is-empty-level');
+        return;
+      }
+      if (!s.disabled && !currentSet) {
+        wrap.classList.add('is-current');
+        currentSet = true;
+        return;
+      }
+      wrap.classList.add('is-wait');
+    });
+    const progress = el('loc_progress');
+    if (progress) progress.textContent = selectedCount + ' / ' + order.length;
+  }
+
   function updateResult() {
     const box = el('selection_result');
-    if (!box) return;
-    const lines = [];
+    const chips = [];
     order.forEach(function (level) {
       const s = el('sel_' + level);
       if (s && s.value) {
         const text = s.options[s.selectedIndex].text;
-        lines.push('<strong>' + labels[level] + ':</strong> ' + text);
+        chips.push('<span class="loc-chip"><em>' + labels[level] + '</em>' + text + '</span>');
       } else if (s && s.classList.contains('is-empty')) {
-        lines.push('<span class="muted">' + labels[level] + ': master मध्ये नाही (शहरी/रिक्त)</span>');
+        chips.push('<span class="loc-chip is-skip"><em>' + labels[level] + '</em>Not in master</span>');
       }
     });
-    box.innerHTML = lines.length
-      ? lines.join('<br>')
-      : '<span class="muted">रिजन पासून क्रमाने निवडा — प्रत्येक dropdown मागील निवडीनुसार येईल</span>';
+    if (box) {
+      box.innerHTML = chips.length
+        ? '<div class="loc-path">' + chips.join('') + '</div>'
+        : '<span class="muted">Select from Region downward. The selected path will appear here.</span>';
+    }
+    refreshFieldStates();
+
+    emitChange();
 
     if (window.GaoMajaPeople && typeof window.GaoMajaPeople.onVillageChange === 'function') {
       window.GaoMajaPeople.onVillageChange();
@@ -200,16 +254,58 @@
     const s = el('sel_' + level);
     if (!s) return;
     s.addEventListener('change', function () {
+      if (!restoring) {
+        Object.keys(preselect).forEach(function (k) {
+          preselect[k] = '';
+        });
+      }
       loadNextAfter(index);
     });
   });
+
+  document.querySelectorAll('form').forEach(function (form) {
+    if (!form.querySelector('#sel_region')) return;
+    form.addEventListener('submit', function () {
+      order.forEach(function (level) {
+        const s = el('sel_' + level);
+        if (s) s.disabled = false;
+      });
+    });
+  });
+
+  async function resetCascade() {
+    Object.keys(preselect).forEach(function (k) {
+      preselect[k] = '';
+    });
+    restoring = false;
+    setLoading('region');
+    const seq = ++reqSeq;
+    clearFrom(1);
+    const items = await fetchLevel('region', seq);
+    if (items === null) return;
+    await fillSelect('region', items);
+    updateResult();
+  }
+
+  const resetBtn = el('loc_reset');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', function () {
+      resetCascade();
+    });
+  }
 
   (async function init() {
     setLoading('region');
     const seq = ++reqSeq;
     const items = await fetchLevel('region', seq);
     if (items === null) return;
-    fillSelect('region', items);
-    updateResult();
+    await fillSelect('region', items);
+    restoring = true;
+    if (await applyPreselect('region')) {
+      await loadNextAfter(0);
+    } else {
+      updateResult();
+    }
+    restoring = false;
   })();
 })();

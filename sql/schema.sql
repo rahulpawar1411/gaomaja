@@ -280,3 +280,98 @@ ON DUPLICATE KEY UPDATE name_mr = VALUES(name_mr);
 INSERT INTO villages (lgd_code, name_mr, name_en, district_code, district_name, taluka_code, taluka_name, ps_code, ps_name, gp_code, gp_name, zp_circle_id, zp_circle_name, vidhansabha, loksabha, region_name)
 VALUES ('V01', 'उमरेड गाव', 'Umred Village', 'D01', 'नागपूर', 'T01', 'नागपूर ग्रामीण', 'PS01', 'नागपूर', 'GP01', 'उमरेड', 'C01', 'नागपूर सर्कल १', 'नागपूर दक्षिण', 'नागपूर', 'नागपूर')
 ON DUPLICATE KEY UPDATE name_mr = VALUES(name_mr);
+
+CREATE TABLE IF NOT EXISTS app_user_types (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  slug VARCHAR(80) NOT NULL,
+  name VARCHAR(80) NOT NULL,
+  permissions TEXT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_app_user_types_slug (slug),
+  UNIQUE KEY uq_app_user_types_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_users (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(191) NOT NULL,
+  mobile VARCHAR(20) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  role VARCHAR(20) NOT NULL DEFAULT 'user',
+  user_type VARCHAR(40) NOT NULL DEFAULT '',
+  status VARCHAR(20) NOT NULL DEFAULT 'active',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_app_users_mobile (mobile),
+  KEY idx_app_users_status (status),
+  KEY idx_app_users_role (role)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_projects (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(255) NOT NULL,
+  note TEXT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'open',
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_app_projects_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_tasks (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  project_id INT UNSIGNED NULL,
+  title VARCHAR(255) NOT NULL,
+  note TEXT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'open',
+  due_date DATE NULL,
+  assigned_user_id INT UNSIGNED NULL,
+  loc_region VARCHAR(32) NULL,
+  loc_loksabha VARCHAR(32) NULL,
+  loc_district VARCHAR(32) NULL,
+  loc_vidhansabha VARCHAR(32) NULL,
+  loc_taluka VARCHAR(32) NULL,
+  loc_panchayat_samiti VARCHAR(32) NULL,
+  loc_zp_circle VARCHAR(64) NULL,
+  loc_gram_panchayat VARCHAR(32) NULL,
+  loc_village VARCHAR(32) NULL,
+  loc_level VARCHAR(32) NULL,
+  loc_path VARCHAR(500) NULL,
+  created_by INT UNSIGNED NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  KEY idx_app_tasks_project (project_id),
+  KEY idx_app_tasks_status (status),
+  KEY idx_app_tasks_assigned (assigned_user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_task_updates (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  task_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NULL,
+  work_date DATE NOT NULL,
+  message TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_app_task_updates_task (task_id),
+  KEY idx_app_task_updates_date (work_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_task_people (
+  task_id INT UNSIGNED NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  role VARCHAR(10) NOT NULL,
+  PRIMARY KEY (task_id, user_id),
+  KEY idx_app_task_people_user (user_id),
+  KEY idx_app_task_people_role (role)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_task_update_files (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  update_id INT UNSIGNED NOT NULL,
+  original_name VARCHAR(255) NOT NULL,
+  stored_name VARCHAR(80) NOT NULL,
+  mime VARCHAR(120) NOT NULL,
+  file_size INT UNSIGNED NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_app_task_update_files_update (update_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

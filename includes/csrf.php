@@ -58,10 +58,10 @@ function csrf_require(?array $jsonBody = null): void
     if ($wantsJson) {
         http_response_code(403);
         header('Content-Type: application/json; charset=utf-8');
-        echo json_encode(['ok' => false, 'error' => 'CSRF token अवैध — page refresh करा'], JSON_UNESCAPED_UNICODE);
+        echo json_encode(['ok' => false, 'error' => 'Invalid CSRF token. Refresh the page.'], JSON_UNESCAPED_UNICODE);
         exit;
     }
     http_response_code(403);
-    echo 'CSRF token अवैध — मागे जाऊन page refresh करा.';
+    echo 'Invalid CSRF token. Go back and refresh the page.';
     exit;
 }

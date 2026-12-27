@@ -76,7 +76,7 @@ function mobile_input(string $id, string $name, ?string $value = null, array $at
 {
     $required = !empty($attrs['required']);
     $disabled = !empty($attrs['disabled']);
-    $placeholder = (string) ($attrs['placeholder'] ?? '10 अंकी नंबर');
+    $placeholder = (string) ($attrs['placeholder'] ?? '10-digit number');
     $extra = (string) ($attrs['extra'] ?? '');
     $val = normalize_mobile($value);
     if (strlen($val) > 10) {
